@@ -1,0 +1,259 @@
+/**
+ * Element finder (runs in browser context)
+ *
+ * Locates elements by text, accessible name, role, or CSS selector and registers them in the
+ * UID registry, so a match can be acted on with the UID tools without a full tree walk.
+ */
+
+import { getElementName } from './attributeCollector.js';
+import { isVisible } from './elementCollector.js';
+import { getUid, registerUids } from './uidRegistry.js';
+import type { FindMatch, FindQuery, FindResult } from '../types.js';
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
+const MAX_CANDIDATE_MATCHES = 500;
+const MAX_MATCH_TEXT_LENGTH = 200;
+const MAX_OUTPUT_TEXT_LENGTH = 80;
+const SKIPPED_TAGS = ['script', 'style', 'noscript', 'template', 'head', 'meta', 'link', 'title'];
+
+const IMPLICIT_ROLES: Record<string, string> = {
+  button: 'button',
+  select: 'combobox',
+  textarea: 'textbox',
+  img: 'img',
+  nav: 'navigation',
+  main: 'main',
+  form: 'form',
+  option: 'option',
+  summary: 'button',
+  li: 'listitem',
+  ul: 'list',
+  ol: 'list',
+  table: 'table',
+  th: 'columnheader',
+  td: 'cell',
+  dialog: 'dialog',
+  article: 'article',
+  section: 'region',
+  header: 'banner',
+  footer: 'contentinfo',
+};
+
+const INPUT_ROLES: Record<string, string> = {
+  checkbox: 'checkbox',
+  radio: 'radio',
+  button: 'button',
+  submit: 'button',
+  reset: 'button',
+  image: 'button',
+  range: 'slider',
+  number: 'spinbutton',
+  search: 'searchbox',
+};
+
+const INPUT_TYPES_WITHOUT_ROLE = ['hidden', 'file'];
+const TOGGLE_ROLES = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
+const INTERACTIVE_SELECTOR =
+  'a[href], button, input, select, textarea, summary, label, [role="link"], [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="checkbox"], [role="switch"]';
+
+export function findElements(nextElementId: number, query: FindQuery): FindResult {
+  const empty = (error?: string): FindResult => ({
+    matches: [],
+    total: 0,
+    nextElementId,
+    ...(error && { error }),
+  });
+
+  const text = query?.text?.trim();
+  const role = query?.role?.trim().toLowerCase();
+  const selector = query?.selector?.trim();
+  if (!text && !role && !selector) {
+    return empty('At least one of text, role, or selector is required');
+  }
+
+  let candidates: Element[];
+  try {
+    candidates = Array.from(document.querySelectorAll(selector || '*'));
+  } catch {
+    return empty(`Invalid selector syntax: "${selector}"`);
+  }
+
+  const needle = text ? normalize(text).toLowerCase() : undefined;
+  const matched: Element[] = [];
+  for (const el of candidates) {
+    if (SKIPPED_TAGS.indexOf(el.tagName.toLowerCase()) !== -1) {
+      continue;
+    }
+    if (role && roleOf(el) !== role) {
+      continue;
+    }
+    if (needle && !matchesText(el, needle, query.exact === true)) {
+      continue;
+    }
+    matched.push(el);
+    if (matched.length >= MAX_CANDIDATE_MATCHES) {
+      break;
+    }
+  }
+
+  // A text match on a container also matches every ancestor, keep only the innermost ones. A match
+  // that is merely the text inside a link or button is reported as that control, so the result
+  // carries the href and clicks land on the element that handles them.
+  const innermost = needle
+    ? unique(
+        matched
+          .filter((el) => !matched.some((o) => o !== el && el.contains(o)))
+          .map((el) =>
+            el.matches(INTERACTIVE_SELECTOR) ? el : (el.closest(INTERACTIVE_SELECTOR) ?? el)
+          )
+      )
+    : matched;
+
+  const visibleOnly = query.visibleOnly !== false;
+  const withVisibility = innermost
+    .map((el) => ({ el, ...visibility(el) }))
+    .filter((m) => !visibleOnly || m.visible);
+
+  const limit = Math.min(Math.max(1, query.limit ?? DEFAULT_LIMIT), MAX_LIMIT);
+  const selected = withVisibility.slice(0, limit);
+
+  let elementId = nextElementId;
+  const newUids = new Map<string, Element>();
+  const matches: FindMatch[] = selected.map(({ el, visible, inViewport }) => {
+    let uid = getUid(el);
+    if (uid === undefined) {
+      uid = `e${elementId++}`;
+      newUids.set(uid, el);
+    }
+    return describe(el, uid, visible, inViewport);
+  });
+  registerUids(newUids);
+
+  return { matches, total: withVisibility.length, nextElementId: elementId };
+}
+
+function roleOf(el: Element): string | undefined {
+  const explicit = el.getAttribute('role');
+  if (explicit) {
+    return explicit.trim().toLowerCase();
+  }
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'a') {
+    return el.hasAttribute('href') ? 'link' : undefined;
+  }
+  if (tag === 'input') {
+    const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+    if (INPUT_TYPES_WITHOUT_ROLE.indexOf(type) !== -1) {
+      return undefined;
+    }
+    return INPUT_ROLES[type] ?? 'textbox';
+  }
+  if (/^h[1-6]$/.test(tag)) {
+    return 'heading';
+  }
+  return IMPLICIT_ROLES[tag];
+}
+
+function fieldName(el: Element): string | undefined {
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement
+  ) {
+    return el.name || undefined;
+  }
+  return undefined;
+}
+
+function matchesText(el: Element, needle: string, exact: boolean): boolean {
+  const name = getElementName(el);
+  const candidates = [name, elementText(el), fieldName(el)].filter((s): s is string => !!s);
+  return candidates.some((s) => {
+    const value = normalize(s).toLowerCase();
+    return exact ? value === needle : value.indexOf(needle) !== -1;
+  });
+}
+
+function elementText(el: Element): string | undefined {
+  const htmlEl = el as HTMLElement;
+  if (htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement) {
+    return htmlEl.value || undefined;
+  }
+  const raw = typeof htmlEl.innerText === 'string' ? htmlEl.innerText : el.textContent;
+  const text = raw ? normalize(raw) : '';
+  if (!text) {
+    return undefined;
+  }
+  return text.length > MAX_MATCH_TEXT_LENGTH ? text.substring(0, MAX_MATCH_TEXT_LENGTH) : text;
+}
+
+// A 1x1 box is the visually-hidden pattern (clipped native inputs behind custom controls), not a
+// target anyone can see or click.
+function visibility(el: Element): { visible: boolean; inViewport: boolean } {
+  const rect = el.getBoundingClientRect();
+  const hasSize = rect.width > 1 && rect.height > 1;
+  const visible = hasSize && !isAriaHidden(el) && isVisible(el);
+  const inViewport =
+    visible &&
+    rect.bottom > 0 &&
+    rect.right > 0 &&
+    rect.top < window.innerHeight &&
+    rect.left < window.innerWidth;
+  return { visible, inViewport };
+}
+
+function isAriaHidden(el: Element): boolean {
+  return el.closest('[aria-hidden="true"]') !== null;
+}
+
+function checkedState(el: Element, role: string | undefined): boolean | undefined {
+  if (!role || TOGGLE_ROLES.indexOf(role) === -1) {
+    return undefined;
+  }
+  if (el instanceof HTMLInputElement) {
+    return el.checked;
+  }
+  const aria = el.getAttribute('aria-checked');
+  return aria === null ? undefined : aria === 'true';
+}
+
+function describe(el: Element, uid: string, visible: boolean, inViewport: boolean): FindMatch {
+  const htmlEl = el as HTMLElement;
+  const role = roleOf(el);
+  const name = getElementName(el) ?? elementText(el);
+  const href = el instanceof HTMLAnchorElement ? el.href : undefined;
+  const value =
+    htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement
+      ? htmlEl.value
+      : undefined;
+  const checked = checkedState(el, role);
+  const field = fieldName(el);
+
+  return {
+    uid,
+    tag: el.tagName.toLowerCase(),
+    ...(role && { role }),
+    ...(name && { name: truncate(name) }),
+    ...(field && { field }),
+    ...(href && { href }),
+    ...(value && { value: truncate(value) }),
+    ...(checked !== undefined && { checked }),
+    visible,
+    inViewport,
+  };
+}
+
+function unique(elements: Element[]): Element[] {
+  return elements.filter((el, i) => elements.indexOf(el) === i);
+}
+
+function normalize(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function truncate(value: string): string {
+  return value.length > MAX_OUTPUT_TEXT_LENGTH
+    ? value.substring(0, MAX_OUTPUT_TEXT_LENGTH - 3) + '...'
+    : value;
+}

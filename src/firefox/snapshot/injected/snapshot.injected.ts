@@ -7,6 +7,11 @@ import { walkTree, type TreeWalkerOptions } from './treeWalker.js';
 import type { TreeWalkerResult } from './treeWalker.js';
 import { clearRegistry, lookupElement, registerUids } from './uidRegistry.js';
 import { generateCssSelector } from './selectorGenerator.js';
+import { findElements } from './finder.js';
+import type { FindQuery, FindResult } from '../types.js';
+
+export { findElements };
+export type { FindQuery, FindResult };
 
 /**
  * Options for snapshot creation
@@ -112,6 +117,7 @@ export function clearUidRegistry(): void {
 if (typeof window !== 'undefined') {
   const target = window as any;
   target.__createSnapshot = createSnapshot;
+  target.__findElements = findElements;
   target.__resolveUid = resolveUid;
   target.__uidToSelector = uidToSelector;
   target.__clearUidRegistry = clearUidRegistry;

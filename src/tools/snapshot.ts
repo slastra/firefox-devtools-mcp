@@ -12,6 +12,7 @@ import { handleUidError } from '../utils/uid-helpers.js';
 import { saveOutput } from '../utils/save-output.js';
 import { defineModule, defineToolHandler, type ToolDefinition } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
+import type { FindQuery } from '../firefox/snapshot/types.js';
 
 const DEFAULT_SNAPSHOT_LINES = 100;
 
@@ -60,6 +61,47 @@ export const takeSnapshotTool = {
         type: 'number',
         description:
           'Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.',
+      },
+    },
+  },
+} satisfies ToolDefinition;
+
+export const findElementsTool = {
+  name: 'find_elements',
+  description:
+    'Find elements by visible text, accessible name, ARIA role, or CSS selector and get their UIDs without a full snapshot. Hidden and zero-size elements are skipped unless visibleOnly is false; a text match returns the innermost matching element. The UIDs work with click_by_uid, fill_by_uid, and the other UID tools.',
+  annotations: {
+    readOnlyHint: true,
+  },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      text: {
+        type: 'string',
+        description:
+          'Case-insensitive substring of the element text, accessible name (aria-label, label, placeholder, title, alt), or form control name attribute',
+      },
+      exact: {
+        type: 'boolean',
+        description: 'Require the whole text or name to equal text (default: false)',
+      },
+      role: {
+        type: 'string',
+        description:
+          'ARIA role, explicit or implicit from the tag: link, button, textbox, checkbox, combobox, heading, ...',
+      },
+      selector: {
+        type: 'string',
+        description:
+          'CSS selector restricting the candidates. Every element it selects is considered, not only the first.',
+      },
+      visibleOnly: {
+        type: 'boolean',
+        description: 'Skip hidden and zero-size elements (default: true)',
+      },
+      limit: {
+        type: 'number',
+        description: 'Max matches to return (default: 20, max: 100)',
       },
     },
   },
@@ -216,6 +258,92 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
   }
 });
 
+export const handleFindElements = defineToolHandler(async function handleFindElements(
+  args: unknown
+): Promise<McpToolResponse> {
+  const { text, exact, role, selector, visibleOnly, limit } =
+    (args as {
+      text?: string;
+      exact?: boolean;
+      role?: string;
+      selector?: string;
+      visibleOnly?: boolean;
+      limit?: number;
+    }) || {};
+
+  const hasText = typeof text === 'string' && text.trim() !== '';
+  const hasRole = typeof role === 'string' && role.trim() !== '';
+  const hasSelector = typeof selector === 'string' && selector.trim() !== '';
+  if (!hasText && !hasRole && !hasSelector) {
+    throw new Error('At least one of text, role, or selector is required');
+  }
+
+  const { getFirefox } = await import('../index.js');
+  const firefox = await getFirefox();
+
+  const query: FindQuery = {
+    ...(hasText && { text }),
+    ...(exact !== undefined && { exact }),
+    ...(hasRole && { role }),
+    ...(hasSelector && { selector }),
+    ...(visibleOnly !== undefined && { visibleOnly }),
+    ...(limit !== undefined && { limit }),
+  };
+  const result = await firefox.findElements(query);
+
+  const criteria = [
+    hasText && `text="${text}"${exact ? ' (exact)' : ''}`,
+    hasRole && `role=${role}`,
+    hasSelector && `selector=${selector}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  if (result.matches.length === 0) {
+    return successResponse(
+      `No elements matched ${criteria}.` +
+        (visibleOnly === false
+          ? ''
+          : ' Hidden elements are skipped; pass visibleOnly: false to include them.')
+    );
+  }
+
+  const shown = result.matches.length;
+  const header =
+    shown < result.total
+      ? `${shown} of ${result.total} matches for ${criteria} (limit to see more)`
+      : `${shown} match${shown === 1 ? '' : 'es'} for ${criteria}`;
+  const lines = result.matches.map((m) => {
+    let line = `uid=${m.uid} ${m.role ?? m.tag}`;
+    if (m.role && m.role !== m.tag) {
+      line += ` tag=${m.tag}`;
+    }
+    if (m.name) {
+      line += ` "${m.name}"`;
+    }
+    if (m.field) {
+      line += ` field=${m.field}`;
+    }
+    if (m.href) {
+      line += ` href="${m.href}"`;
+    }
+    if (m.value) {
+      line += ` value="${m.value}"`;
+    }
+    if (m.checked !== undefined) {
+      line += m.checked ? ' [checked]' : ' [unchecked]';
+    }
+    if (!m.visible) {
+      line += ' [hidden]';
+    } else if (!m.inViewport) {
+      line += ' [offscreen]';
+    }
+    return line;
+  });
+
+  return successResponse(`${header}\n\n${lines.join('\n')}`);
+});
+
 export const handleResolveUidToSelector = defineToolHandler(
   async function handleResolveUidToSelector(args: unknown): Promise<McpToolResponse> {
     const { uid } = args as { uid: string };
@@ -252,6 +380,7 @@ export const module = defineModule({
   description: 'Capture accessibility/DOM snapshots and resolve UIDs.',
   tools: [
     [takeSnapshotTool, handleTakeSnapshot],
+    [findElementsTool, handleFindElements],
     [resolveUidToSelectorTool, handleResolveUidToSelector],
     [clearSnapshotTool, handleClearSnapshot],
   ],

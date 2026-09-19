@@ -71,6 +71,53 @@ export interface Snapshot {
 }
 
 /**
+ * Query for the element finder
+ */
+export interface FindQuery {
+  /** Case-insensitive substring of the element text or accessible name */
+  text?: string;
+  /** Require the whole text or name to equal `text` */
+  exact?: boolean;
+  /** ARIA role, explicit or implicit */
+  role?: string;
+  /** CSS selector restricting the candidates; every element it selects is considered */
+  selector?: string;
+  /** Skip hidden and zero-size elements (default: true) */
+  visibleOnly?: boolean;
+  /** Max matches to return */
+  limit?: number;
+}
+
+/**
+ * One element matched by the finder, registered under `uid`
+ */
+export interface FindMatch {
+  uid: string;
+  tag: string;
+  role?: string;
+  name?: string;
+  /** The name attribute of a form control */
+  field?: string;
+  href?: string;
+  value?: string;
+  /** Present for checkbox, radio, and switch roles */
+  checked?: boolean;
+  visible: boolean;
+  inViewport: boolean;
+}
+
+/**
+ * Result from the injected finder
+ */
+export interface FindResult {
+  matches: FindMatch[];
+  /** Matches before `limit` was applied */
+  total: number;
+  nextElementId: number;
+  error?: string;
+}
+
+/**
  * Result from injected script
  */
 export interface InjectedScriptResult {

@@ -10,7 +10,13 @@ import { fileURLToPath } from 'node:url';
 import { BiDiFacade } from '../bidi.js';
 import { nativeToLocalValue } from '../../utils/local-value.js';
 import { logDebug } from '../../utils/logger.js';
-import type { Snapshot, SnapshotJson, InjectedScriptResult } from './types.js';
+import type {
+  Snapshot,
+  SnapshotJson,
+  InjectedScriptResult,
+  FindQuery,
+  FindResult,
+} from './types.js';
 import { formatSnapshotTree } from './formatter.js';
 import { UidResolver } from './resolver.js';
 
@@ -162,6 +168,34 @@ export class SnapshotManager {
   }
 
   /**
+   * Find elements by text, role, or selector and register them under UIDs
+   */
+  async findElements(
+    context: BrowsingContext.BrowsingContext,
+    query: FindQuery
+  ): Promise<FindResult> {
+    const result = await this.runInjected<FindResult>(
+      context,
+      '__findElements',
+      this.nextElementId,
+      query
+    );
+
+    if (typeof result?.nextElementId === 'number') {
+      this.nextElementId = result.nextElementId;
+    }
+    if (result?.error) {
+      throw new Error(result.error);
+    }
+    if (!result?.matches) {
+      throw new Error('Failed to find elements: no result from page');
+    }
+
+    logDebug(`find_elements: ${result.matches.length} of ${result.total} matches returned`);
+    return result;
+  }
+
+  /**
    * Resolve UID to a CSS selector generated on demand
    */
   async resolveUidToSelector(
@@ -196,34 +230,44 @@ export class SnapshotManager {
     nextElementId: number,
     options?: SnapshotOptions
   ): Promise<InjectedScriptResult> {
+    return await this.runInjected<InjectedScriptResult>(
+      context,
+      '__createSnapshot',
+      nextElementId,
+      options || {}
+    );
+  }
+
+  /**
+   * Call one of the bundle's window-level entry points, injecting the bundle on first use.
+   * The `__findElements` check covers pages that received the bundle before it existed.
+   */
+  private async runInjected<T>(
+    context: BrowsingContext.BrowsingContext,
+    entryPoint: string,
+    ...args: unknown[]
+  ): Promise<T> {
     const scriptSource = this.getInjectedScript();
 
-    // Inject and execute the bundled script
-    // The script exposes window.__createSnapshot via IIFE global
-    // Guard: Only inject once, then reuse
-    const result = await this.bidi.callFunction<InjectedScriptResult>(
+    return await this.bidi.callFunction<T>(
       context,
       `
-      (nextElementId, options) => {
-        // Only inject the bundle if not already present
-        if (typeof window.__createSnapshot === 'undefined') {
+      (entryPoint, ...args) => {
+        if (typeof window.__createSnapshot === 'undefined' || typeof window.__findElements === 'undefined') {
           ${scriptSource}
-          // Register the snapshot and UID resolution functions globally
           if (typeof __SnapshotInjected !== 'undefined' && __SnapshotInjected.createSnapshot) {
             window.__createSnapshot = __SnapshotInjected.createSnapshot;
+            window.__findElements = __SnapshotInjected.findElements;
             window.__resolveUid = __SnapshotInjected.resolveUid;
             window.__uidToSelector = __SnapshotInjected.uidToSelector;
             window.__clearUidRegistry = __SnapshotInjected.clearUidRegistry;
           }
         }
-        // Call it with options
-        return window.__createSnapshot(nextElementId, options);
+        return window[entryPoint](...args);
       }
       `,
-      [nativeToLocalValue(nextElementId), nativeToLocalValue(options || {})],
+      [entryPoint, ...args].map((a) => nativeToLocalValue(a)),
       SNAPSHOT_MANAGER_SANDBOX
     );
-
-    return result;
   }
 }

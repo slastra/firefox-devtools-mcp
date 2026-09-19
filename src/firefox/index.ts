@@ -13,7 +13,13 @@ import type { NetworkBodyResult } from './events/network.js';
 import { DomInteractions } from './dom.js';
 import { PageManagement } from './pages.js';
 import { CacheManagement, type CacheBehavior } from './cache.js';
-import { SnapshotManager, type Snapshot, type SnapshotOptions } from './snapshot/index.js';
+import {
+  SnapshotManager,
+  type FindQuery,
+  type FindResult,
+  type Snapshot,
+  type SnapshotOptions,
+} from './snapshot/index.js';
 
 /**
  * Main Firefox Client facade
@@ -409,6 +415,10 @@ export class FirefoxClient {
 
   async takeSnapshot(options?: SnapshotOptions): Promise<Snapshot> {
     return await this.getSnapshot().takeSnapshot(this.getContext(), options);
+  }
+
+  async findElements(query: FindQuery): Promise<FindResult> {
+    return await this.getSnapshot().findElements(this.getContext(), query);
   }
 
   async resolveUidToSelector(uid: string): Promise<string> {

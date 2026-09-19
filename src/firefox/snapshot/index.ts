@@ -9,5 +9,8 @@ export type {
   SnapshotJson,
   AriaAttributes,
   ComputedProperties,
+  FindQuery,
+  FindMatch,
+  FindResult,
 } from './types.js';
 export { formatSnapshotTree } from './formatter.js';

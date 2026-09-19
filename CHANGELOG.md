@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `find_elements` tool that locates elements by visible text, accessible name, ARIA role, or CSS selector and returns their UIDs without a full snapshot. Hidden, `aria-hidden`, and visually-hidden elements are skipped by default, a text match is reported as the enclosing link or button, toggles report their checked state, form controls report their name attribute and match on it, and the UIDs work with the existing UID tools
+
 ## [0.10.7] - 2026-10-28
 
 ### Added
