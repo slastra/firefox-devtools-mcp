@@ -14,8 +14,12 @@ import {
   type ToolDefinition,
 } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
+import { chunkText, parseChunkRange, rankChunks, type TextChunk } from '../utils/text-search.js';
 
 const DEFAULT_MAX_CONTENT_CHARS = 20_000;
+const DEFAULT_TOP_K = 5;
+const MAX_TOP_K = 20;
+const OUTLINE_ENTRIES = 40;
 
 const WAIT_DESCRIPTION =
   "When to return: 'none' (navigation started), 'interactive' (DOMContentLoaded), " +
@@ -150,7 +154,7 @@ export const closePageTool = {
 export const getPageTextTool = {
   name: 'get_page_text',
   description:
-    'Get the visible text of the page (document.body.innerText), or of one element given by selector or uid. Caps at maxLength (default 20000 chars); saveTo saves the full text to a file.',
+    'Get the visible text of the page (document.body.innerText), or of one element given by selector or uid. Caps at maxLength (default 20000 chars); saveTo saves the full text to a file. On a long page, query returns only the sections that match a question, and chunks reads a numbered stretch of the page.',
   annotations: {
     readOnlyHint: true,
   },
@@ -181,6 +185,20 @@ export const getPageTextTool = {
         type: 'number',
         description:
           'Number of characters of the saved text to return inline as a preview when saveTo is used. Omit for no preview.',
+      },
+      query: {
+        type: 'string',
+        description:
+          'Words or a question to look for. The text is cut into numbered chunks along its headings, and the chunks that match best are returned with their section titles, best first.',
+      },
+      topK: {
+        type: 'number',
+        description: `How many chunks query returns (default: ${DEFAULT_TOP_K}, max: ${MAX_TOP_K})`,
+      },
+      chunks: {
+        type: 'string',
+        description:
+          'Read chunks by number in page order: "12", "12-14", or "12-" for the rest. Use it to read around a query result or to page through a long text.',
       },
     },
   },
@@ -385,12 +403,98 @@ async function respondWithContent(
   return successResponse(content.slice(0, maxLength) + '\n\n' + footer);
 }
 
+function formatChunk(chunk: TextChunk): string {
+  const where = chunk.path.length > 0 ? ' ' + chunk.path.join(' > ') : '';
+  return `[#${chunk.index}]${where}\n${chunk.text}`;
+}
+
+/** Section titles with the chunk each one starts at, for a query that matched nothing. */
+function outline(chunks: TextChunk[]): string {
+  const seen = new Set<string>();
+  const entries: string[] = [];
+  for (const c of chunks) {
+    const key = c.path.join(' > ');
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      entries.push(`  #${c.index} ${key}`);
+    }
+  }
+  if (entries.length === 0) {
+    return '';
+  }
+  const shown = entries.slice(0, OUTLINE_ENTRIES);
+  const more = entries.length - shown.length;
+  return `\n\nSections:\n${shown.join('\n')}${more > 0 ? `\n  (${more} more)` : ''}`;
+}
+
+function searchText(
+  text: string,
+  headings: Array<{ level: number; text: string }>,
+  query: string | undefined,
+  topK: number | undefined,
+  range: string | undefined
+): string {
+  const chunks = chunkText(text, headings);
+  const span = `${chunks.length} chunks, #0-#${Math.max(0, chunks.length - 1)}, from ${text.length} chars`;
+  if (chunks.length === 0) {
+    return 'The text is empty.';
+  }
+  if (range !== undefined) {
+    const [from, to] = parseChunkRange(range, chunks.length);
+    const body = chunks
+      .slice(from, to + 1)
+      .map(formatChunk)
+      .join('\n\n');
+    return `Chunks #${from}-#${to} of ${span}\n\n${body}`;
+  }
+  const k = Math.min(Math.max(1, Math.floor(topK ?? DEFAULT_TOP_K)), MAX_TOP_K);
+  const ranked = rankChunks(chunks, query ?? '');
+  if (ranked.length === 0) {
+    return `No chunk contains any of the words in "${query}" (${span}). Try other words, or read by number with chunks.${outline(chunks)}`;
+  }
+  const top = ranked.slice(0, k);
+  const head = `Top ${top.length} of ${ranked.length} matching chunks for "${query}" (${span}). Read around one with chunks, e.g. "${top[0]!.chunk.index}-${top[0]!.chunk.index + 1}".`;
+  return `${head}\n\n${top.map((r) => formatChunk(r.chunk)).join('\n\n')}`;
+}
+
 export const handleGetPageText = defineToolHandler(async function handleGetPageText(
   args: unknown
 ): Promise<McpToolResponse> {
-  const { selector, uid } = (args ?? {}) as { selector?: string; uid?: string };
+  const { selector, uid, query, topK, chunks } = (args ?? {}) as {
+    selector?: string;
+    uid?: string;
+    query?: string;
+    topK?: number;
+    chunks?: string;
+  };
   const { getFirefox } = await import('../index.js');
   const firefox = await getFirefox();
+
+  const hasQuery = typeof query === 'string' && query.trim() !== '';
+  const hasRange = typeof chunks === 'string' && chunks.trim() !== '';
+  if (hasQuery && hasRange) {
+    throw new Error('Pass query or chunks, not both');
+  }
+  if (hasQuery || hasRange) {
+    const target = {
+      uid: typeof uid === 'string' && uid !== '' ? uid : undefined,
+      selector: typeof selector === 'string' && selector.trim() !== '' ? selector : undefined,
+    };
+    let read;
+    try {
+      read = await firefox.textWithHeadings(target);
+    } catch (error) {
+      throw target.uid ? handleUidError(error as Error, target.uid) : error;
+    }
+    const out = searchText(
+      read.text,
+      read.headings,
+      hasQuery ? query : undefined,
+      topK,
+      hasRange ? chunks : undefined
+    );
+    return respondWithContent(out, args, 'page-text', 'txt');
+  }
 
   let text: string | null | undefined;
   if (typeof uid === 'string' && uid !== '') {

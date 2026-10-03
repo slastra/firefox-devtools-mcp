@@ -15,6 +15,7 @@ import {
   type CheckedOutcome,
   type ClickOutcome,
   type ScrollOutcome,
+  type TextWithHeadings,
 } from './dom.js';
 import { PageManagement } from './pages.js';
 import { CacheManagement, type CacheBehavior } from './cache.js';
@@ -176,6 +177,13 @@ export class FirefoxClient {
 
   async textByUid(uid: string): Promise<string> {
     return await this.getDom().textByUid(this.getContext(), uid);
+  }
+
+  async textWithHeadings(target?: {
+    uid?: string | undefined;
+    selector?: string | undefined;
+  }): Promise<TextWithHeadings> {
+    return await this.getDom().textWithHeadings(this.getContext(), target);
   }
 
   async setCheckedByUid(uid: string, checked: boolean): Promise<CheckedOutcome> {

@@ -313,6 +313,34 @@ const SCROLL_SCRIPT = `
 })
 `;
 
+// Rendered text of an element (the body by default), with the visible headings inside it so the
+// text can be cut into sections.
+const TEXT_WITH_HEADINGS_SCRIPT = `
+(el, selector) => {
+  let root = el;
+  if (!root && selector) {
+    try { root = document.querySelector(selector); } catch (e) { return { error: 'Invalid selector syntax: ' + selector }; }
+    if (!root) return { error: 'No element matches selector ' + selector };
+  }
+  root = root || document.body || document.documentElement;
+  const headings = [];
+  for (const h of root.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')) {
+    if (h.getClientRects().length === 0) continue;
+    const text = (h.innerText || '').trim();
+    if (!text) continue;
+    const level = /^H[1-6]$/.test(h.tagName) ? Number(h.tagName[1]) : Number(h.getAttribute('aria-level')) || 2;
+    headings.push({ level, text });
+  }
+  return { text: root.innerText ?? root.textContent ?? '', headings };
+}
+`;
+
+/** Rendered text with the headings found in it. */
+export interface TextWithHeadings {
+  text: string;
+  headings: Array<{ level: number; text: string }>;
+}
+
 /** What a click left behind: where the page is now and whether the target survived it. */
 export interface ClickOutcome {
   url: string;
@@ -611,6 +639,29 @@ export class DomInteractions {
       [el]
     );
     return text ?? '';
+  }
+
+  /**
+   * The rendered text of the page, of the first element matching a selector,
+   * or of a uid, with the visible headings inside it.
+   */
+  async textWithHeadings(
+    context: BrowsingContext.BrowsingContext,
+    target: { uid?: string | undefined; selector?: string | undefined } = {}
+  ): Promise<TextWithHeadings> {
+    const el = target.uid ? await this.resolveUid(context, target.uid) : null;
+    const out = await this.bidi.callFunction<TextWithHeadings & { error?: string }>(
+      context,
+      TEXT_WITH_HEADINGS_SCRIPT,
+      [
+        el ?? { type: 'null' },
+        target.selector ? { type: 'string', value: target.selector } : { type: 'null' },
+      ]
+    );
+    if (out.error) {
+      throw new Error(out.error);
+    }
+    return { text: out.text ?? '', headings: out.headings ?? [] };
   }
 
   /**

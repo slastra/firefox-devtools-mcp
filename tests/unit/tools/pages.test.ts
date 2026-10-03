@@ -2,6 +2,7 @@
  * Unit tests for pages tools
  */
 
+import type { McpToolResponse } from '../../../src/types/common.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { removeDir } from '../../helpers/fs.js';
@@ -150,6 +151,75 @@ describe('Pages Tools', () => {
       const miss = await handleGetPageText({ selector: '.missing' });
       expect(miss.isError).toBe(true);
       expect((miss.content[0] as { text: string }).text).toContain('No element matches');
+    });
+  });
+
+  describe('get_page_text: query and chunks', () => {
+    let textWithHeadings: ReturnType<typeof vi.fn>;
+    const read = {
+      text: [
+        'Menu',
+        'Install',
+        'Run brew install widget.',
+        'Configuration',
+        'Settings live in config.toml.',
+        'Troubleshooting',
+        'If the daemon fails to start, check the socket.',
+      ].join('\n'),
+      headings: [
+        { level: 2, text: 'Install' },
+        { level: 2, text: 'Configuration' },
+        { level: 2, text: 'Troubleshooting' },
+      ],
+    };
+    const textOf = (r: McpToolResponse): string => (r.content[0] as { text: string }).text;
+
+    beforeEach(() => {
+      vi.resetModules();
+      textWithHeadings = vi.fn().mockResolvedValue(read);
+      vi.doMock('../../../src/index.js', () => ({
+        args: {},
+        getFirefox: vi.fn().mockResolvedValue({ textWithHeadings }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock('../../../src/index.js');
+      vi.restoreAllMocks();
+    });
+
+    it('returns the best chunks with their sections, best first', async () => {
+      const { handleGetPageText } = await import('../../../src/tools/pages.js');
+      const text = textOf(await handleGetPageText({ query: 'where are the settings', topK: 1 }));
+      expect(textWithHeadings).toHaveBeenCalledWith({ uid: undefined, selector: undefined });
+      expect(text).toContain(
+        'Top 1 of 1 matching chunks for "where are the settings" (4 chunks, #0-#3, from'
+      );
+      expect(text).toContain('[#2] Configuration\nSettings live in config.toml.');
+      expect(text).not.toContain('brew');
+    });
+
+    it('reads chunks by number in page order', async () => {
+      const { handleGetPageText } = await import('../../../src/tools/pages.js');
+      const text = textOf(await handleGetPageText({ chunks: '2-' }));
+      expect(text).toContain('Chunks #2-#3 of 4 chunks');
+      expect(text.indexOf('[#2] Configuration')).toBeLessThan(text.indexOf('[#3] Troubleshooting'));
+    });
+
+    it('lists the sections when the query matches nothing', async () => {
+      const { handleGetPageText } = await import('../../../src/tools/pages.js');
+      const text = textOf(await handleGetPageText({ query: 'kubernetes' }));
+      expect(text).toContain('No chunk contains any of the words in "kubernetes"');
+      expect(text).toContain('Sections:\n  #1 Install\n  #2 Configuration\n  #3 Troubleshooting');
+    });
+
+    it('scopes to a selector or uid and refuses query with chunks', async () => {
+      const { handleGetPageText } = await import('../../../src/tools/pages.js');
+      await handleGetPageText({ query: 'install', selector: 'main' });
+      expect(textWithHeadings).toHaveBeenCalledWith({ uid: undefined, selector: 'main' });
+      const both = await handleGetPageText({ query: 'install', chunks: '1' });
+      expect(both.isError).toBe(true);
+      expect(textOf(both)).toContain('Pass query or chunks, not both');
     });
   });
 

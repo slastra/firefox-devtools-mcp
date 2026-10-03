@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `scroll` tool: smooth scroll by pixels, to the top or bottom, or to centre a uid; with a uid inside a scrollable panel the panel scrolls; reports where it ended and whether an edge was reached
 - `get_page_text` takes `selector` or `uid` to read one element's text instead of the whole page
+- `get_page_text` takes `query` to return only the parts of a long text that match a question: the text is cut into numbered chunks along its headings and ranked by keyword relevance (BM25), and each chunk comes with its section titles. `chunks` reads chunks by number (`"12-14"`) to read around a match or page through a long text, and a query that matches nothing lists the sections instead
 - `take_snapshot` takes `diff` to return only the nodes added, removed, or changed since the previous snapshot of the tab, such as after a click or a scroll that loaded more; it falls back to a full snapshot when there is no earlier one with the same options or the page was replaced
 - `FIREFOX_MCP_SCREENSHOT_MAX_WIDTH` sets a default width cap for screenshots; `maxWidth: 0` asks for full size
 - The cursor overlay keeps its last position across same-origin navigations and shakes instead of pulsing when a click changed nothing

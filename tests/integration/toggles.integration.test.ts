@@ -136,6 +136,27 @@ describe('Toggles, click outcome, cursor, scaling', () => {
     expect(await firefox.textByUid(story)).toBe('Headline\n\nBody of the story.');
   }, 15000);
 
+  it('page text comes with its visible headings, for the page, a selector or a uid', async () => {
+    const page = await firefox.textWithHeadings();
+    expect(page.headings).toEqual(
+      expect.arrayContaining([
+        { level: 1, text: 'Toggles' },
+        { level: 2, text: 'Just a heading' },
+        { level: 2, text: 'Headline' },
+      ])
+    );
+    const scoped = await firefox.textWithHeadings({ selector: '#story' });
+    expect(scoped).toEqual({
+      text: 'Headline\n\nBody of the story.',
+      headings: [{ level: 2, text: 'Headline' }],
+    });
+    const story = (await firefox.findElements({ selector: '#story' })).matches[0].uid;
+    expect(await firefox.textWithHeadings({ uid: story })).toEqual(scoped);
+    await expect(firefox.textWithHeadings({ selector: '.nope' })).rejects.toThrow(
+      'No element matches selector .nope'
+    );
+  }, 15000);
+
   it('set_viewport_size changes the content area and reports it', async () => {
     const before = await firefox.evaluate('window.innerWidth');
     const small = await firefox.setViewportSize(700, 500);

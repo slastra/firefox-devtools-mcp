@@ -128,7 +128,7 @@ Parameters:
 
 _Read-only._
 
-Get the visible text of the page (document.body.innerText), or of one element given by selector or uid. Caps at maxLength (default 20000 chars); saveTo saves the full text to a file.
+Get the visible text of the page (document.body.innerText), or of one element given by selector or uid. Caps at maxLength (default 20000 chars); saveTo saves the full text to a file. On a long page, query returns only the sections that match a question, and chunks reads a numbered stretch of the page.
 
 Parameters:
 
@@ -137,6 +137,9 @@ Parameters:
 - `maxLength` (number, optional) - Max characters to return inline (default: 20000). Ignored when saveTo is used.
 - `saveTo` (boolean | string, optional) - Save the full untruncated text to a file instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved text to return inline as a preview when saveTo is used. Omit for no preview.
+- `query` (string, optional) - Words or a question to look for. The text is cut into numbered chunks along its headings, and the chunks that match best are returned with their section titles, best first.
+- `topK` (number, optional) - How many chunks query returns (default: 5, max: 20)
+- `chunks` (string, optional) - Read chunks by number in page order: "12", "12-14", or "12-" for the rest. Use it to read around a query result or to page through a long text.
 
 ## snapshot
 
