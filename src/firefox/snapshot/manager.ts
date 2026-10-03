@@ -249,7 +249,9 @@ export class SnapshotManager {
   ): Promise<T> {
     const scriptSource = this.getInjectedScript();
 
-    return await this.bidi.callFunction<T>(
+    // The result crosses as one JSON string: BiDi's own serialization of a large nested
+    // object costs about five times the walk itself (350 ms against 70 ms for a 3000-node page).
+    const json = await this.bidi.callFunction<string>(
       context,
       `
       (entryPoint, ...args) => {
@@ -263,11 +265,20 @@ export class SnapshotManager {
             window.__clearUidRegistry = __SnapshotInjected.clearUidRegistry;
           }
         }
-        return window[entryPoint](...args);
+        const result = window[entryPoint](...args);
+        // Prototype.js and its kin define Array.prototype.toJSON, which double-encodes arrays.
+        const toJSON = Array.prototype.toJSON;
+        if (toJSON) delete Array.prototype.toJSON;
+        try {
+          return JSON.stringify(result);
+        } finally {
+          if (toJSON) Array.prototype.toJSON = toJSON;
+        }
       }
       `,
       [entryPoint, ...args].map((a) => nativeToLocalValue(a)),
       SNAPSHOT_MANAGER_SANDBOX
     );
+    return (typeof json === 'string' ? JSON.parse(json) : json) as T;
   }
 }
