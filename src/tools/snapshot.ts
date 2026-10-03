@@ -13,8 +13,20 @@ import { saveOutput } from '../utils/save-output.js';
 import { defineModule, defineToolHandler, type ToolDefinition } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
 import type { FindQuery } from '../firefox/snapshot/types.js';
+import { diffSnapshots } from '../firefox/snapshot/diff.js';
 
 const DEFAULT_SNAPSHOT_LINES = 100;
+
+// Below this share of the previous snapshot's nodes still present, the page has been
+// replaced rather than changed, and a diff would only list everything twice.
+const MIN_KEPT_FOR_DIFF = 0.3;
+
+/** The last snapshot taken in each browsing context, the baseline for diff. */
+const baselines = new Map<string, { options: string; text: string }>();
+
+export function clearSnapshotBaselines(): void {
+  baselines.clear();
+}
 
 // Tool definitions
 export const takeSnapshotTool = {
@@ -61,6 +73,11 @@ export const takeSnapshotTool = {
         type: 'number',
         description:
           'Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.',
+      },
+      diff: {
+        type: 'boolean',
+        description:
+          'Return only the nodes added, removed or changed since the previous snapshot of this tab taken with the same options, such as after a click or a scroll that loaded more. Falls back to a full snapshot when there is none or the page was replaced. Ignored with saveTo.',
       },
     },
   },
@@ -151,6 +168,7 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
       selector,
       saveTo,
       preview,
+      diff = false,
     } = (args as {
       maxLines?: number;
       includeAttributes?: boolean;
@@ -160,6 +178,7 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
       selector?: string;
       saveTo?: boolean | string;
       preview?: number;
+      diff?: boolean;
     }) || {};
 
     // Apply hard cap on maxLines to prevent token overflow
@@ -190,11 +209,22 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
     if (maxDepth !== undefined) {
       options.maxDepth = maxDepth;
     }
+    const inlineText = formatSnapshotTree(snapshot.json.root, 0, options);
     // A saved snapshot is the complete tree, so keep attribute values untruncated.
-    if (saveTo) {
-      options.maxAttrLength = Infinity;
-    }
-    const formattedText = formatSnapshotTree(snapshot.json.root, 0, options);
+    const formattedText = saveTo
+      ? formatSnapshotTree(snapshot.json.root, 0, { ...options, maxAttrLength: Infinity })
+      : inlineText;
+
+    const contextId = firefox.getCurrentContextId() ?? '';
+    const optionsKey = JSON.stringify([
+      selector,
+      includeAll,
+      includeAttributes,
+      includeText,
+      maxDepth,
+    ]);
+    const baseline = baselines.get(contextId);
+    baselines.set(contextId, { options: optionsKey, text: inlineText });
 
     if (saveTo) {
       const saved = await saveOutput(
@@ -212,6 +242,43 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
         output += '\nPreview:\n' + excerpt;
       }
       return successResponse(output);
+    }
+
+    let fallback = '';
+    if (diff) {
+      if (baseline?.options !== optionsKey) {
+        fallback = 'no earlier snapshot of this tab with these options';
+      } else {
+        const d = diffSnapshots(baseline.text, inlineText);
+        if (d.kept < MIN_KEPT_FOR_DIFF) {
+          fallback = `the page was replaced (${Math.round(d.kept * 100)}% of nodes kept)`;
+        } else {
+          let head = 'Snapshot diff';
+          if (selector) {
+            head += ` [selector: ${selector}]`;
+          }
+          if (snapshot.json.truncated) {
+            head += ' [DOM truncated]';
+          }
+          if (d.lines.length === 0) {
+            return successResponse(
+              `${head}: nothing changed since the previous snapshot (${d.unchanged} nodes)`
+            );
+          }
+          head += `: ${d.added} added, ${d.removed} removed, ${d.changed} changed, ${d.unchanged} unchanged\n\n`;
+          const shown = d.lines.slice(0, maxLines);
+          let out = head + shown.join('\n');
+          if (d.lines.length > maxLines) {
+            out +=
+              '\n\n' +
+              truncationFooter(d.lines.length - maxLines, 'lines', [
+                'maxLines to show more',
+                'a full take_snapshot',
+              ]);
+          }
+          return successResponse(out);
+        }
+      }
     }
 
     // Get snapshot text (truncated if needed)
@@ -233,6 +300,9 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
     }
     if (snapshot.json.truncated) {
       output += ' [DOM truncated]';
+    }
+    if (fallback) {
+      output += ` [full snapshot: ${fallback}]`;
     }
     output += '\n\n';
 
@@ -371,6 +441,7 @@ export const handleClearSnapshot = defineToolHandler(async function handleClearS
   const firefox = await getFirefox();
 
   await firefox.clearSnapshot();
+  clearSnapshotBaselines();
 
   return successResponse('🧹 Snapshot cleared');
 });

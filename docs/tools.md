@@ -158,6 +158,7 @@ Parameters:
 - `selector` (string, optional) - CSS selector to scope snapshot to specific element (e.g., "#app")
 - `saveTo` (boolean | string, optional) - Save the complete snapshot text to a file (ignores maxLines) instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.
+- `diff` (boolean, optional) - Return only the nodes added, removed or changed since the previous snapshot of this tab taken with the same options, such as after a click or a scroll that loaded more. Falls back to a full snapshot when there is none or the page was replaced. Ignored with saveTo.
 
 ### `find_elements`
 

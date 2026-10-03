@@ -242,6 +242,7 @@ describe('Snapshot Tools', () => {
         args: { unrestrictedSavePaths: true },
         getFirefox: vi.fn().mockResolvedValue({
           takeSnapshot: vi.fn().mockResolvedValue({ json: { root: ROOT, truncated: false } }),
+          getCurrentContextId: () => 'ctx-1',
         }),
       }));
     });
@@ -277,6 +278,105 @@ describe('Snapshot Tools', () => {
 
       const text = (result.content[0] as { type: 'text'; text: string }).text;
       expect(text).toContain('Preview:');
+    });
+  });
+
+  describe('Handler: diff', () => {
+    type Node = { uid: string; role: string; tag: string; name?: string; children: Node[] };
+    const item = (uid: string, name: string): Node => ({
+      uid,
+      role: 'listitem',
+      tag: 'li',
+      name,
+      children: [],
+    });
+    let root: Node;
+    let context: string;
+
+    beforeEach(async () => {
+      vi.resetModules();
+      context = 'ctx-1';
+      root = {
+        uid: 'e0',
+        role: 'list',
+        tag: 'ul',
+        children: [item('e1', 'one'), item('e2', 'two'), item('e3', 'three')],
+      };
+      vi.doMock('../../../src/index.js', () => ({
+        args: {},
+        getFirefox: vi.fn().mockResolvedValue({
+          takeSnapshot: vi.fn(async () => ({
+            json: { root: structuredClone(root), truncated: false },
+          })),
+          getCurrentContextId: () => context,
+          clearSnapshot: vi.fn(),
+        }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock('../../../src/index.js');
+      vi.restoreAllMocks();
+    });
+
+    it('falls back to a full snapshot when there is no baseline', async () => {
+      const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
+      const text = textOf(await handleTakeSnapshot({ diff: true }));
+      expect(text).toContain('[full snapshot: no earlier snapshot of this tab with these options]');
+      expect(text).toContain('uid=e1 listitem "one"');
+    });
+
+    it('returns only what changed since the previous snapshot', async () => {
+      const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
+      await handleTakeSnapshot({});
+      root.children.push(item('e4', 'four'));
+      root.children[0] = item('e1', 'one (done)');
+      const text = textOf(await handleTakeSnapshot({ diff: true }));
+      expect(text).toBe(
+        [
+          'Snapshot diff: 1 added, 0 removed, 1 changed, 3 unchanged',
+          '',
+          '~ uid=e1 listitem "one (done)" tag=li',
+          '    was: uid=e1 listitem "one" tag=li',
+          '+ in uid=e0:',
+          '    uid=e4 listitem "four" tag=li',
+        ].join('\n')
+      );
+    });
+
+    it('says when nothing changed', async () => {
+      const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
+      await handleTakeSnapshot({});
+      const text = textOf(await handleTakeSnapshot({ diff: true }));
+      expect(text).toBe('Snapshot diff: nothing changed since the previous snapshot (4 nodes)');
+    });
+
+    it('keeps a baseline per tab and per options', async () => {
+      const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
+      await handleTakeSnapshot({});
+      context = 'ctx-2';
+      expect(textOf(await handleTakeSnapshot({ diff: true }))).toContain('[full snapshot:');
+      context = 'ctx-1';
+      expect(textOf(await handleTakeSnapshot({ diff: true, includeText: false }))).toContain(
+        '[full snapshot:'
+      );
+    });
+
+    it('falls back to a full snapshot when the page was replaced', async () => {
+      const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
+      await handleTakeSnapshot({});
+      root = { uid: 'e9', role: 'main', tag: 'main', children: [item('e10', 'elsewhere')] };
+      const text = textOf(await handleTakeSnapshot({ diff: true }));
+      expect(text).toContain('[full snapshot: the page was replaced (0% of nodes kept)]');
+    });
+
+    it('clear_snapshot drops the baselines', async () => {
+      const { handleTakeSnapshot, handleClearSnapshot } = await import(
+        '../../../src/tools/snapshot.js'
+      );
+      await handleTakeSnapshot({});
+      await handleClearSnapshot({});
+      expect(textOf(await handleTakeSnapshot({ diff: true }))).toContain('[full snapshot:');
     });
   });
 });
