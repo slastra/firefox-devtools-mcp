@@ -6,7 +6,7 @@ import type { BrowsingContext } from 'webdriver-bidi-protocol';
 import { handleUidError } from '../utils/uid-helpers.js';
 import { successResponse, previewExcerpt, truncationFooter } from '../utils/response-helpers.js';
 import { saveOutput } from '../utils/save-output.js';
-import { READINESS_STATES, isReadinessState } from '../firefox/pages.js';
+import { READINESS_STATES, isReadinessState, type Landing } from '../firefox/pages.js';
 import {
   defineModule,
   defineToolHandler,
@@ -54,6 +54,56 @@ function parseWait(value: unknown): BrowsingContext.ReadinessState | undefined {
 /** Echo the readiness state back only when the caller asked for one. */
 function waitSuffix(wait: BrowsingContext.ReadinessState | undefined): string {
   return wait ? ` (waited for: ${wait})` : '';
+}
+
+function sameUrl(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return a === b;
+  }
+}
+
+/**
+ * Where a navigation landed, for the tool's answer: the URL when it differs
+ * from the one asked for, the title, and what stands in the way (an HTTP
+ * error, a bot check, a sign-in form, a page that is still empty).
+ */
+export function describeLanding(requested: string, landing: Landing): string {
+  let out = sameUrl(requested, landing.url) ? requested : `${landing.url} (from ${requested})`;
+  if (landing.title) {
+    out += ` "${landing.title}"`;
+  }
+  const notes: string[] = [];
+  if (landing.status !== null && landing.status >= 400) {
+    notes.push(`HTTP ${landing.status}`);
+  }
+  if (landing.challenge) {
+    notes.push(`${landing.challenge}: a person has to pass it`);
+  }
+  if (landing.signin) {
+    notes.push('a sign-in form is showing');
+  }
+  if (landing.settledMs > 0) {
+    notes.push(
+      landing.textLength > 0
+        ? `text appeared after ${(landing.settledMs / 1000).toFixed(1)} s`
+        : `still no text after ${(landing.settledMs / 1000).toFixed(1)} s`
+    );
+  }
+  return notes.length > 0 ? `${out} (${notes.join('; ')})` : out;
+}
+
+async function landedAt(
+  firefox: { landing(): Promise<Landing> },
+  requested: string
+): Promise<string> {
+  try {
+    return describeLanding(requested, await firefox.landing());
+  } catch {
+    // pages that refuse scripts (about:, moz-extension:) are reported as asked
+    return requested;
+  }
 }
 
 // Tool definitions
@@ -255,7 +305,9 @@ export const handleNewPage = defineToolHandler(async function handleNewPage(
 
   const newIdx = await firefox.createNewPage(url, waitFor);
 
-  return successResponse(`new page [${newIdx}] → ${url}${waitSuffix(waitFor)}`);
+  return successResponse(
+    `new page [${newIdx}] → ${await landedAt(firefox, url)}${waitSuffix(waitFor)}`
+  );
 });
 
 export const handleNavigatePage = defineToolHandler(async function handleNavigatePage(
@@ -284,7 +336,9 @@ export const handleNavigatePage = defineToolHandler(async function handleNavigat
 
   await firefox.navigate(url, waitFor);
 
-  return successResponse(`[${selectedIdx}] → ${url}${waitSuffix(waitFor)}`);
+  return successResponse(
+    `[${selectedIdx}] → ${await landedAt(firefox, url)}${waitSuffix(waitFor)}`
+  );
 });
 
 export const handleSelectPage = defineToolHandler(async function handleSelectPage(

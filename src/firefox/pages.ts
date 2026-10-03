@@ -49,6 +49,87 @@ export function isReadinessState(value: unknown): value is BrowsingContext.Readi
   return READINESS_STATES.includes(value as BrowsingContext.ReadinessState);
 }
 
+/** Where a navigation ended up and what is in the way there. */
+export interface Landing {
+  url: string;
+  title: string;
+  /** HTTP status of the document, when the browser reports one */
+  status: number | null;
+  readyState: string;
+  textLength: number;
+  /** A bot check or captcha that a person has to pass, by name */
+  challenge: string | null;
+  /** A visible password field */
+  signin: boolean;
+  /**
+   * How long the page took to put its text on screen after the navigation
+   * returned, or how long it was waited for when it is still empty; 0 when
+   * the text was there already
+   */
+  settledMs: number;
+}
+
+// Markers of the challenge pages and captchas in front of a site. An invisible captcha (reCAPTCHA
+// v3, an invisible hCaptcha) scores visitors without asking anything, so it is not reported.
+const LANDING_SCRIPT = `
+() => {
+  const nav = performance.getEntriesByType('navigation')[0];
+  const status = nav && nav.responseStatus > 0 ? nav.responseStatus : null;
+  const has = (sel) => !!document.querySelector(sel);
+  const frames = [...document.querySelectorAll('iframe[src]')]
+    .map((f) => f.src)
+    .filter((src) => !src.includes('size=invisible'));
+  const framed = (...hosts) => frames.some((src) => hosts.some((h) => src.includes(h)));
+  const scripts = [...document.scripts].map((s) => s.src || '');
+  let challenge = null;
+  if (document.title === 'Just a moment...' || has('#challenge-form') || has('#challenge-running') ||
+      scripts.some((src) => src.includes('/cdn-cgi/challenge-platform/h/'))) {
+    challenge = 'Cloudflare challenge';
+  } else if (has('.cf-turnstile') || framed('challenges.cloudflare.com')) {
+    challenge = 'Cloudflare Turnstile';
+  } else if (framed('google.com/recaptcha', 'recaptcha.net/recaptcha')) {
+    challenge = 'reCAPTCHA';
+  } else if (framed('hcaptcha.com')) {
+    challenge = 'hCaptcha';
+  } else if (framed('captcha-delivery.com')) {
+    challenge = 'DataDome captcha';
+  } else if (has('#px-captcha')) {
+    challenge = 'PerimeterX captcha';
+  }
+  const signin = [...document.querySelectorAll('input[type="password"]')].some(
+    (i) => i.getClientRects().length > 0 && getComputedStyle(i).visibility !== 'hidden'
+  );
+  const text = document.body ? document.body.innerText : '';
+  return { url: location.href, title: document.title, status, readyState: document.readyState,
+    textLength: text.length, challenge, signin };
+}
+`;
+
+// Wait until the body text stops growing (unchanged for 300 ms), for at most maxMs. Resolves to
+// the milliseconds waited.
+const SETTLE_TEXT_SCRIPT = `
+(maxMs) => new Promise((done) => {
+  const started = Date.now();
+  const len = () => (document.body ? document.body.innerText.length : 0);
+  let last = len(), still = 0;
+  const tick = () => {
+    const now = len();
+    still = now === last && now > 0 ? still + 100 : 0;
+    last = now;
+    if (still >= 300 || Date.now() - started >= maxMs) {
+      done(Date.now() - started);
+      return;
+    }
+    setTimeout(tick, 100);
+  };
+  setTimeout(tick, 100);
+})
+`;
+
+/** Below this much body text a page is taken to be still rendering. */
+const NEARLY_EMPTY_TEXT = 200;
+const SETTLE_MAX_MS = 3000;
+
 export class PageManagement {
   private resizedContexts = new Set<string>();
 
@@ -125,6 +206,25 @@ export class PageManagement {
 
     logDebug(`BiDi navigate (wait:${wait}) to: ${url}`);
     log(`Navigated to: ${url}`);
+  }
+
+  /**
+   * Where the current tab is and what is in the way there. A page that has
+   * almost no text yet (a single-page app still fetching its content) is
+   * given up to three seconds to render first.
+   */
+  async landing(): Promise<Landing> {
+    const first = await this.callInPage<Omit<Landing, 'settledMs'>>(LANDING_SCRIPT);
+    if (first.textLength >= NEARLY_EMPTY_TEXT || first.url.startsWith('about:')) {
+      return { ...first, settledMs: 0 };
+    }
+    const waited = await this.callInPage<number>(
+      `() => (${SETTLE_TEXT_SCRIPT.trim()})(${SETTLE_MAX_MS})`
+    );
+    const state = await this.callInPage<Omit<Landing, 'settledMs'>>(LANDING_SCRIPT);
+    // A short page that was already complete is not worth a note.
+    const rendered = state.textLength !== first.textLength || state.textLength === 0;
+    return { ...state, settledMs: rendered ? waited : 0 };
   }
 
   /**

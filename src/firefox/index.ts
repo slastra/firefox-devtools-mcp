@@ -17,7 +17,7 @@ import {
   type ScrollOutcome,
   type TextWithHeadings,
 } from './dom.js';
-import { PageManagement } from './pages.js';
+import { PageManagement, type Landing } from './pages.js';
 import { CacheManagement, type CacheBehavior } from './cache.js';
 import {
   SnapshotManager,
@@ -315,6 +315,13 @@ export class FirefoxClient {
       throw new Error('Not connected');
     }
     return await this.pages.selectTab(index);
+  }
+
+  async landing(): Promise<Landing> {
+    if (!this.pages) {
+      throw new Error('Not connected');
+    }
+    return await this.pages.landing();
   }
 
   async createNewPage(url: string, wait?: BrowsingContext.ReadinessState): Promise<number> {

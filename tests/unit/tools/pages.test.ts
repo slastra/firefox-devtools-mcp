@@ -154,6 +154,53 @@ describe('Pages Tools', () => {
     });
   });
 
+  describe('describeLanding', () => {
+    const base = {
+      url: 'https://example.test/',
+      title: 'Example',
+      status: 200,
+      readyState: 'complete',
+      textLength: 5000,
+      challenge: null,
+      signin: false,
+      settledMs: 0,
+    };
+
+    it('reports the requested URL and title when the page landed where asked', async () => {
+      const { describeLanding } = await import('../../../src/tools/pages.js');
+      expect(describeLanding('https://example.test', base)).toBe('https://example.test "Example"');
+    });
+
+    it('names a redirect, an HTTP error, a challenge, a sign-in form and a late render', async () => {
+      const { describeLanding } = await import('../../../src/tools/pages.js');
+      expect(
+        describeLanding('http://example.test/a', {
+          ...base,
+          url: 'https://example.test/login?next=/a',
+          title: 'Just a moment...',
+          status: 403,
+          challenge: 'Cloudflare challenge',
+          signin: true,
+          settledMs: 1240,
+        })
+      ).toBe(
+        'https://example.test/login?next=/a (from http://example.test/a) "Just a moment..." (HTTP 403; Cloudflare challenge: a person has to pass it; a sign-in form is showing; text appeared after 1.2 s)'
+      );
+    });
+
+    it('says when a page is still empty after waiting', async () => {
+      const { describeLanding } = await import('../../../src/tools/pages.js');
+      expect(
+        describeLanding('https://example.test/', {
+          ...base,
+          title: '',
+          textLength: 0,
+          settledMs: 3000,
+        })
+      ).toBe('https://example.test/ (still no text after 3.0 s)');
+    });
+  });
+
   describe('get_page_text: query and chunks', () => {
     let textWithHeadings: ReturnType<typeof vi.fn>;
     const read = {
