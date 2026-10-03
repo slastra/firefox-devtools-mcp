@@ -8,6 +8,7 @@ import type { BrowsingContext, Script } from 'webdriver-bidi-protocol';
 import { ReadinessState, type BiDiFacade } from './bidi.js';
 import { log, logDebug } from '../utils/logger.js';
 import { BiDiTimeoutError } from '../utils/errors.js';
+import { remoteValueToNative } from '../utils/remote-value.js';
 
 const COMMON_URL_SCHEMES = ['http:', 'https:', 'data:', 'blob:', 'file:'];
 const PAGES_SANDBOX = 'page-management';
@@ -59,6 +60,29 @@ export class PageManagement {
   ) {}
 
   /**
+   * Call a function in the current browsing context, the one BiDi tracks,
+   * rather than whichever window Selenium last switched to.
+   */
+  private async callInPage<T>(functionDeclaration: string): Promise<T> {
+    const context = this.getCurrentContextId();
+    if (!context) {
+      throw new Error('No active browsing context');
+    }
+    const result = await this.sendBiDiCommand('script.callFunction', {
+      functionDeclaration,
+      arguments: [],
+      awaitPromise: true,
+      target: { context },
+    });
+    if (result.type !== 'success') {
+      throw new Error(
+        `Script evaluation failed: ${result.exceptionDetails?.text ?? 'unknown error'}`
+      );
+    }
+    return remoteValueToNative(result.result) as T;
+  }
+
+  /**
    * Navigate to URL using BiDi
    *
    * @param url - Target URL
@@ -79,14 +103,53 @@ export class PageManagement {
       waitOverride ?? (isCommonScheme(url) ? ReadinessState.Interactive : ReadinessState.None);
 
     // Navigate using direct BiDi
-    await this.sendBiDiCommand('browsingContext.navigate', {
-      context: contextId,
-      url,
-      wait,
-    });
+    try {
+      await this.sendBiDiCommand('browsingContext.navigate', {
+        context: contextId,
+        url,
+        wait,
+      });
+    } catch (error) {
+      // Firefox answers a certificate error with an opaque "unknown error"
+      // while the tab shows its warning page. Say what the tab shows.
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/unknown error/i.test(message)) {
+        throw error;
+      }
+      const shown = await this.describeErrorPage();
+      if (shown === null) {
+        throw error;
+      }
+      throw new Error(shown);
+    }
 
     logDebug(`BiDi navigate (wait:${wait}) to: ${url}`);
     log(`Navigated to: ${url}`);
+  }
+
+  /**
+   * What the tab is showing after a failed navigation: a sentence for the
+   * error pages Firefox draws in place of the site, or null when the tab
+   * is not on one of them.
+   */
+  private async describeErrorPage(): Promise<string | null> {
+    try {
+      const [uri, target] = await this.callInPage<[string, string]>(
+        '() => [document.documentURI, location.href]'
+      );
+      if (uri.startsWith('about:certerror')) {
+        return (
+          `Certificate error for ${target}: Firefox is showing its warning page instead of the site. ` +
+          'Launch the server with --acceptInsecureCerts to allow self-signed certificates, or accept it once in the browser and navigate again.'
+        );
+      }
+      if (uri.startsWith('about:neterror')) {
+        return `Network error for ${target}: Firefox is showing its error page (${uri.split('?')[0]}). Check the host, port and protocol.`;
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -106,7 +169,7 @@ export class PageManagement {
   /**
    * Set viewport size
    */
-  async setViewportSize(width: number, height: number): Promise<void> {
+  async setViewportSize(width: number, height: number): Promise<{ width: number; height: number }> {
     const contextId = this.getCurrentContextId();
     if (!contextId) {
       throw new Error(`Cannot set viewport: no browsing context ID`);
@@ -114,6 +177,10 @@ export class PageManagement {
 
     this.resizedContexts.add(contextId);
     await this.setViewport(contextId, { width, height });
+    const [w, h] = await this.callInPage<[number, number]>(
+      '() => [window.innerWidth, window.innerHeight]'
+    );
+    return { width: w, height: h };
   }
 
   /**

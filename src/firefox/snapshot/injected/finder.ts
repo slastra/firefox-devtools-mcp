@@ -7,6 +7,7 @@
 
 import { getElementName } from './attributeCollector.js';
 import { isVisible } from './elementCollector.js';
+import { HARNESS_CURSOR_ID } from './treeWalker.js';
 import { getUid, registerUids } from './uidRegistry.js';
 import type { FindMatch, FindQuery, FindResult } from '../types.js';
 
@@ -82,7 +83,10 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
   const needle = text ? normalize(text).toLowerCase() : undefined;
   const matched: Element[] = [];
   for (const el of candidates) {
-    if (SKIPPED_TAGS.indexOf(el.tagName.toLowerCase()) !== -1) {
+    if (
+      SKIPPED_TAGS.indexOf(el.tagName.toLowerCase()) !== -1 ||
+      el.closest('#' + HARNESS_CURSOR_ID)
+    ) {
       continue;
     }
     if (role && roleOf(el) !== role) {
@@ -167,7 +171,7 @@ function fieldName(el: Element): string | undefined {
 }
 
 function matchesText(el: Element, needle: string, exact: boolean): boolean {
-  const name = getElementName(el);
+  const name = getElementName(el) ?? iconName(el);
   const candidates = [name, elementText(el), fieldName(el)].filter((s): s is string => !!s);
   return candidates.some((s) => {
     const value = normalize(s).toLowerCase();
@@ -193,14 +197,95 @@ function elementText(el: Element): string | undefined {
 function visibility(el: Element): { visible: boolean; inViewport: boolean } {
   const rect = el.getBoundingClientRect();
   const hasSize = rect.width > 1 && rect.height > 1;
-  const visible = hasSize && !isAriaHidden(el) && isVisible(el);
+  const clip = clippedBy(el, rect);
+  const visible = hasSize && !isAriaHidden(el) && isVisible(el) && clip !== 'hidden';
   const inViewport =
     visible &&
+    clip === null &&
     rect.bottom > 0 &&
     rect.right > 0 &&
     rect.top < window.innerHeight &&
     rect.left < window.innerWidth;
   return { visible, inViewport };
+}
+
+// An element that lies entirely outside an ancestor's box is not on screen. When that ancestor
+// clips (overflow hidden/clip) nothing can bring it back, so it is hidden; when it scrolls the
+// element is reachable, so it stays visible but is not in the viewport.
+function clippedBy(el: Element, rect: DOMRect): 'hidden' | 'scroll' | null {
+  let clip: 'hidden' | 'scroll' | null = null;
+  let current = el.parentElement;
+  while (current && current !== document.documentElement && current !== document.body) {
+    let overflow: string;
+    try {
+      const style = window.getComputedStyle(current);
+      overflow = `${style.overflow} ${style.overflowX} ${style.overflowY}`;
+    } catch {
+      break;
+    }
+    const hides = /hidden|clip/.test(overflow);
+    const scrolls = /scroll|auto/.test(overflow);
+    if (hides || scrolls) {
+      const box = current.getBoundingClientRect();
+      const outside =
+        rect.right <= box.left ||
+        rect.left >= box.right ||
+        rect.bottom <= box.top ||
+        rect.top >= box.bottom;
+      if (outside) {
+        if (hides) {
+          return 'hidden';
+        }
+        clip = 'scroll';
+      }
+    }
+    current = current.parentElement;
+  }
+  return clip;
+}
+
+// The control a label toggles: its explicit target or the first control it wraps.
+function labelControl(el: Element): HTMLInputElement | null {
+  if (!(el instanceof HTMLLabelElement)) {
+    return null;
+  }
+  const control = el.control ?? el.querySelector('input');
+  if (
+    control instanceof HTMLInputElement &&
+    (control.type === 'checkbox' || control.type === 'radio')
+  ) {
+    return control;
+  }
+  return null;
+}
+
+// Icon-only controls carry their meaning in the SVG: a <title>, an aria-label on the svg, or the
+// sprite id a <use> points at ("#icon-edit" reads as "edit").
+export function iconName(el: Element): string | undefined {
+  const svg = el.tagName.toLowerCase() === 'svg' ? el : el.querySelector('svg');
+  if (!svg) {
+    return undefined;
+  }
+  const title = svg.querySelector('title')?.textContent?.trim();
+  if (title) {
+    return title;
+  }
+  const aria = svg.getAttribute('aria-label')?.trim();
+  if (aria) {
+    return aria;
+  }
+  const use = svg.querySelector('use');
+  const href = use?.getAttribute('href') ?? use?.getAttribute('xlink:href') ?? '';
+  const id = href.substring(href.indexOf('#') + 1);
+  if (!id) {
+    return undefined;
+  }
+  const words = id
+    .replace(/^(icon|ico|svg)[-_]/i, '')
+    .replace(/[-_](icon|ico|svg)$/i, '')
+    .replace(/[-_]+/g, ' ')
+    .trim();
+  return words || undefined;
 }
 
 function isAriaHidden(el: Element): boolean {
@@ -221,14 +306,17 @@ function checkedState(el: Element, role: string | undefined): boolean | undefine
 function describe(el: Element, uid: string, visible: boolean, inViewport: boolean): FindMatch {
   const htmlEl = el as HTMLElement;
   const role = roleOf(el);
-  const name = getElementName(el) ?? elementText(el);
+  const name = getElementName(el) ?? elementText(el) ?? iconName(el);
   const href = el instanceof HTMLAnchorElement ? el.href : undefined;
   const value =
     htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement
       ? htmlEl.value
       : undefined;
-  const checked = checkedState(el, role);
-  const field = fieldName(el);
+  // A styled label in front of a hidden checkbox is what the page shows and what a click lands
+  // on, so it reports the control's state as its own.
+  const control = labelControl(el);
+  const checked = control ? control.checked : checkedState(el, role);
+  const field = fieldName(el) ?? (control ? fieldName(control) : undefined);
 
   return {
     uid,

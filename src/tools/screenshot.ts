@@ -8,6 +8,24 @@ import { saveOutput } from '../utils/save-output.js';
 import { defineModule, defineToolHandler, type ToolDefinition } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
 
+const MAX_WIDTH_SCHEMA = {
+  type: 'number',
+  description:
+    'Scale the image down so it is at most this many pixels wide (aspect kept). A confirm-by-looking capture of a wide page rarely needs more than 1000. FIREFOX_MCP_SCREENSHOT_MAX_WIDTH sets a default; 0 asks for full size.',
+} as const;
+
+/**
+ * The width cap to apply: the call's own, else the environment default,
+ * else none. An explicit 0 means full size even when a default is set.
+ */
+export function effectiveMaxWidth(requested: number | undefined): number | undefined {
+  if (requested !== undefined) {
+    return requested > 0 ? requested : undefined;
+  }
+  const env = Number(process.env.FIREFOX_MCP_SCREENSHOT_MAX_WIDTH);
+  return env > 0 ? env : undefined;
+}
+
 const SAVE_TO_SCHEMA = {
   type: ['boolean', 'string'],
   description:
@@ -30,6 +48,7 @@ export const screenshotPageTool = {
         description: 'Capture the whole scrollable document (default: false)',
       },
       saveTo: SAVE_TO_SCHEMA,
+      maxWidth: MAX_WIDTH_SCHEMA,
     },
   },
 } satisfies ToolDefinition;
@@ -48,6 +67,7 @@ export const screenshotByUidTool = {
         description: 'Element UID from snapshot',
       },
       saveTo: SAVE_TO_SCHEMA,
+      maxWidth: MAX_WIDTH_SCHEMA,
     },
     required: ['uid'],
   },
@@ -84,15 +104,23 @@ function imageResponse(base64Png: string): McpToolResponse {
 export const handleScreenshotPage = defineToolHandler(async function handleScreenshotPage(
   args: unknown
 ): Promise<McpToolResponse> {
-  const { fullPage, saveTo } = (args ?? {}) as { fullPage?: boolean; saveTo?: boolean | string };
+  const { fullPage, saveTo, maxWidth } = (args ?? {}) as {
+    fullPage?: boolean;
+    saveTo?: boolean | string;
+    maxWidth?: number;
+  };
 
   const { getFirefox } = await import('../index.js');
   const firefox = await getFirefox();
 
-  const base64Png = await firefox.takeScreenshotPage(fullPage === true);
+  let base64Png = await firefox.takeScreenshotPage(fullPage === true);
 
   if (!base64Png || typeof base64Png !== 'string') {
     throw new Error('Invalid screenshot data');
+  }
+  const cap = effectiveMaxWidth(maxWidth);
+  if (cap) {
+    base64Png = await firefox.scaleScreenshot(base64Png, cap);
   }
 
   if (saveTo) {
@@ -105,7 +133,11 @@ export const handleScreenshotPage = defineToolHandler(async function handleScree
 export const handleScreenshotByUid = defineToolHandler(async function handleScreenshotByUid(
   args: unknown
 ): Promise<McpToolResponse> {
-  const { uid, saveTo } = args as { uid: string; saveTo?: boolean | string };
+  const { uid, saveTo, maxWidth } = args as {
+    uid: string;
+    saveTo?: boolean | string;
+    maxWidth?: number;
+  };
 
   if (!uid || typeof uid !== 'string') {
     throw new Error('uid required');
@@ -115,10 +147,14 @@ export const handleScreenshotByUid = defineToolHandler(async function handleScre
   const firefox = await getFirefox();
 
   try {
-    const base64Png = await firefox.takeScreenshotByUid(uid);
+    let base64Png = await firefox.takeScreenshotByUid(uid);
 
     if (!base64Png || typeof base64Png !== 'string') {
       throw new Error('Invalid screenshot data');
+    }
+    const cap = effectiveMaxWidth(maxWidth);
+    if (cap) {
+      base64Png = await firefox.scaleScreenshot(base64Png, cap);
     }
 
     if (saveTo) {

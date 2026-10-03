@@ -35,7 +35,23 @@ beforeAll(() => {
 
   // jsdom does no layout: give every element a box unless it opts out with data-collapsed,
   // and place data-offscreen elements below the viewport.
+  // data-rect="x,y,w,h" pins an explicit box (for clipping tests).
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const explicit = this.getAttribute('data-rect');
+    if (explicit) {
+      const [x, y, w, h] = explicit.split(',').map(Number) as [number, number, number, number];
+      return {
+        x,
+        y,
+        top: y,
+        left: x,
+        width: w,
+        height: h,
+        right: x + w,
+        bottom: y + h,
+        toJSON() {},
+      } as DOMRect;
+    }
     const collapsed = this.hasAttribute('data-collapsed');
     const top = this.hasAttribute('data-offscreen') ? window.innerHeight + 100 : 10;
     const size = collapsed ? 0 : this.hasAttribute('data-clipped') ? 1 : 20;
@@ -166,6 +182,42 @@ describe('snapshot.injected - findElements', () => {
       expect(button.matches[0].checked).toBeUndefined();
     });
 
+    it('reports a styled label as carrying its hidden control state', () => {
+      document.body.innerHTML =
+        '<label><input type="checkbox" name="ipv4" checked data-clipped /><span>IPv4</span></label>' +
+        '<input type="checkbox" id="v6" name="ipv6" data-clipped /><label for="v6">IPv6</label>' +
+        '<label>Plain text</label>';
+
+      const v4 = findElements(1, { text: 'ipv4', exact: true });
+      const v6 = findElements(v4.nextElementId, { text: 'ipv6', exact: true });
+      const plain = findElements(v6.nextElementId, { text: 'plain text' });
+
+      expect(v4.matches[0]).toMatchObject({ tag: 'label', checked: true, field: 'ipv4' });
+      expect(v6.matches[0]).toMatchObject({ tag: 'label', checked: false, field: 'ipv6' });
+      expect(plain.matches[0].checked).toBeUndefined();
+    });
+
+    it('names icon-only controls from the svg title, aria-label, or sprite id', () => {
+      document.body.innerHTML =
+        '<span class="act"><svg><use href="#icon-edit"></use></svg></span>' +
+        '<span class="act"><svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="/sprite.svg#delete_forever"></use></svg></span>' +
+        '<button><svg><title>Close dialog</title></svg></button>' +
+        '<button><svg aria-label="Refresh"></svg></button>';
+
+      const edit = findElements(1, { text: 'edit' });
+      const del = findElements(edit.nextElementId, { text: 'delete forever' });
+      const all = findElements(del.nextElementId, { selector: '.act, button' });
+
+      expect(edit.matches.map((m) => m.name)).toEqual(['edit']);
+      expect(del.matches.map((m) => m.name)).toEqual(['delete forever']);
+      expect(all.matches.map((m) => m.name)).toEqual([
+        'edit',
+        'delete forever',
+        'Close dialog',
+        'Refresh',
+      ]);
+    });
+
     it('considers every element a selector matches and combines it with text', () => {
       document.body.innerHTML =
         '<ul><li><a href="/1">Alpha</a></li><li><a href="/2">Beta</a></li><li><a href="/3">Alphabet</a></li></ul>';
@@ -214,6 +266,21 @@ describe('snapshot.injected - findElements', () => {
 
       expect(result.matches).toHaveLength(2);
       expect(result.matches.map((m) => m.visible)).toEqual([false, true]);
+    });
+
+    it('treats an element outside an overflow-hidden ancestor as hidden, and outside a scrolling one as offscreen', () => {
+      document.body.innerHTML =
+        '<div style="overflow: hidden" data-rect="0,0,100,100"><button data-rect="10,300,20,20">Clipped</button></div>' +
+        '<div style="overflow: auto" data-rect="0,0,100,100"><button data-rect="10,300,20,20">Scrollable</button></div>' +
+        '<div style="overflow: hidden" data-rect="0,0,100,100"><button data-rect="10,10,20,20">Inside</button></div>';
+
+      const all = findElements(1, { role: 'button', visibleOnly: false });
+
+      expect(all.matches.map((m) => `${m.name}:${m.visible}:${m.inViewport}`)).toEqual([
+        'Clipped:false:false',
+        'Scrollable:true:false',
+        'Inside:true:true',
+      ]);
     });
 
     it('flags elements outside the viewport', () => {

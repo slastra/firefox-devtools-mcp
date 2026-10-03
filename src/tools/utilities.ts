@@ -163,8 +163,13 @@ export const handleSetViewportSize = defineToolHandler(async function handleSetV
   const { getFirefox } = await import('../index.js');
   const firefox = await getFirefox();
 
-  await firefox.setViewportSize(width, height);
+  const actual = await firefox.setViewportSize(width, height);
 
+  if (actual.width !== width || actual.height !== height) {
+    return successResponse(
+      `asked for ${width}x${height}, viewport is ${actual.width}x${actual.height} (the window manager may have refused the resize)`
+    );
+  }
   return successResponse(`${width}x${height}`);
 });
 

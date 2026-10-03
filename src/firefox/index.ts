@@ -10,7 +10,12 @@ import { listExtensions, type ListExtensionsFilters } from './webextension.js';
 import { logDebug } from '../utils/logger.js';
 import { ConsoleEvents, NetworkEvents, DebuggingEvents, DownloadEvents } from './events/index.js';
 import type { NetworkBodyResult } from './events/network.js';
-import { DomInteractions } from './dom.js';
+import {
+  DomInteractions,
+  type CheckedOutcome,
+  type ClickOutcome,
+  type ScrollOutcome,
+} from './dom.js';
 import { PageManagement } from './pages.js';
 import { CacheManagement, type CacheBehavior } from './cache.js';
 import {
@@ -156,8 +161,25 @@ export class FirefoxClient {
 
   // UID-based input methods
 
-  async clickByUid(uid: string, dblClick = false): Promise<void> {
+  async clickByUid(uid: string, dblClick = false): Promise<ClickOutcome> {
     return await this.getDom().clickByUid(this.getContext(), uid, dblClick);
+  }
+
+  async scroll(opts: {
+    uid?: string | undefined;
+    x?: number | undefined;
+    y?: number | undefined;
+    to?: 'top' | 'bottom' | undefined;
+  }): Promise<ScrollOutcome> {
+    return await this.getDom().scroll(this.getContext(), opts);
+  }
+
+  async textByUid(uid: string): Promise<string> {
+    return await this.getDom().textByUid(this.getContext(), uid);
+  }
+
+  async setCheckedByUid(uid: string, checked: boolean): Promise<CheckedOutcome> {
+    return await this.getDom().setCheckedByUid(this.getContext(), uid, checked);
   }
 
   async hoverByUid(uid: string): Promise<void> {
@@ -238,7 +260,7 @@ export class FirefoxClient {
     return await this.pages.navigateForward();
   }
 
-  async setViewportSize(width: number, height: number): Promise<void> {
+  async setViewportSize(width: number, height: number): Promise<{ width: number; height: number }> {
     if (!this.pages) {
       throw new Error('Not connected');
     }
@@ -442,6 +464,10 @@ export class FirefoxClient {
    */
   async takeScreenshotPage(fullPage = false): Promise<string> {
     return await this.getDom().takeScreenshotPage(this.getContext(), fullPage);
+  }
+
+  async scaleScreenshot(base64Png: string, maxWidth?: number): Promise<string> {
+    return await this.getDom().scaleScreenshot(this.getContext(), base64Png, maxWidth);
   }
 
   async takeScreenshotByUid(uid: string): Promise<string> {

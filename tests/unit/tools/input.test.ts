@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   clickByUidTool,
+  setCheckedByUidTool,
+  scrollTool,
   hoverByUidTool,
   fillByUidTool,
   dragByUidToUidTool,
@@ -125,6 +127,189 @@ describe('Input Tools', () => {
       expect(properties?.uid.type).toBe('string');
       expect(properties?.submitKey.type).toBe('string');
       expect(required).toEqual(['text']);
+    });
+  });
+
+  describe('handleClickByUid', () => {
+    let clickByUid: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.resetModules();
+      clickByUid = vi.fn();
+      vi.doMock('../../../src/index.js', () => ({
+        args: {},
+        getFirefox: vi.fn().mockResolvedValue({ clickByUid }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock('../../../src/index.js');
+      vi.restoreAllMocks();
+    });
+
+    it('should report where the page is after the click', async () => {
+      clickByUid.mockResolvedValue({
+        url: 'https://example.test/#settings',
+        attached: true,
+        changed: true,
+      });
+      const { handleClickByUid } = await import('../../../src/tools/input.js');
+      const result = await handleClickByUid({ uid: 'e5' });
+
+      expect(clickByUid).toHaveBeenCalledWith('e5', undefined);
+      expect(textOf(result)).toBe('click e5 → https://example.test/#settings');
+    });
+
+    it('should say when nothing followed the click', async () => {
+      clickByUid.mockResolvedValue({
+        url: 'https://example.test/',
+        attached: true,
+        changed: false,
+      });
+      const { handleClickByUid } = await import('../../../src/tools/input.js');
+      const result = await handleClickByUid({ uid: 'e7' });
+
+      expect(textOf(result)).toContain('click e7 → https://example.test/ (nothing changed');
+    });
+
+    it('should say when the element left the document', async () => {
+      clickByUid.mockResolvedValue({
+        url: 'https://example.test/next',
+        attached: false,
+        changed: true,
+      });
+      const { handleClickByUid } = await import('../../../src/tools/input.js');
+      const result = await handleClickByUid({ uid: 'e5', dblClick: true });
+
+      expect(textOf(result)).toBe(
+        'dblclick e5 → https://example.test/next (element no longer in the document)'
+      );
+    });
+  });
+
+  describe('handleSetCheckedByUid', () => {
+    let setCheckedByUid: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.resetModules();
+      setCheckedByUid = vi.fn();
+      vi.doMock('../../../src/index.js', () => ({
+        args: {},
+        getFirefox: vi.fn().mockResolvedValue({ setCheckedByUid }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock('../../../src/index.js');
+      vi.restoreAllMocks();
+    });
+
+    it('should require uid and a boolean checked', () => {
+      const { properties, required } = setCheckedByUidTool.inputSchema;
+      expect(properties?.checked.type).toBe('boolean');
+      expect(required).toEqual(['uid', 'checked']);
+      expect(setCheckedByUidTool.annotations.idempotentHint).toBe(true);
+    });
+
+    it('should reject a missing checked value without touching the page', async () => {
+      const { handleSetCheckedByUid } = await import('../../../src/tools/input.js');
+      const result = await handleSetCheckedByUid({ uid: 'e1' });
+
+      expect(result.isError).toBe(true);
+      expect(setCheckedByUid).not.toHaveBeenCalled();
+    });
+
+    it('should describe the change, the label route, and the no-op', async () => {
+      const { handleSetCheckedByUid } = await import('../../../src/tools/input.js');
+
+      setCheckedByUid.mockResolvedValueOnce({ before: true, after: false, via: 'label' });
+      expect(textOf(await handleSetCheckedByUid({ uid: 'e1', checked: false }))).toBe(
+        'e1 unchecked via its label'
+      );
+      expect(setCheckedByUid).toHaveBeenCalledWith('e1', false);
+
+      setCheckedByUid.mockResolvedValueOnce({ before: true, after: true, via: 'control' });
+      expect(textOf(await handleSetCheckedByUid({ uid: 'e1', checked: true }))).toBe(
+        'e1 already checked'
+      );
+
+      setCheckedByUid.mockResolvedValueOnce({ before: false, after: false, via: 'control' });
+      expect(textOf(await handleSetCheckedByUid({ uid: 'e1', checked: true }))).toContain(
+        'still unchecked'
+      );
+    });
+
+    it('should surface a non-toggle target', async () => {
+      setCheckedByUid.mockRejectedValue(
+        new Error('e9 is not a checkbox, radio, switch, or a label for one')
+      );
+      const { handleSetCheckedByUid } = await import('../../../src/tools/input.js');
+      const result = await handleSetCheckedByUid({ uid: 'e9', checked: true });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain('not a checkbox');
+    });
+  });
+
+  describe('handleScroll', () => {
+    let scroll: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.resetModules();
+      scroll = vi.fn();
+      vi.doMock('../../../src/index.js', () => ({
+        args: {},
+        getFirefox: vi.fn().mockResolvedValue({ scroll }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock('../../../src/index.js');
+      vi.restoreAllMocks();
+    });
+
+    it('should require something to do and validate the edge', async () => {
+      const { handleScroll } = await import('../../../src/tools/input.js');
+      expect((await handleScroll({})).isError).toBe(true);
+      expect((await handleScroll({ to: 'middle' })).isError).toBe(true);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(scrollTool.inputSchema.properties?.to.enum).toEqual(['top', 'bottom']);
+    });
+
+    it('should describe where the scroll ended', async () => {
+      const { handleScroll } = await import('../../../src/tools/input.js');
+      scroll.mockResolvedValueOnce({
+        x: 0,
+        y: 800,
+        height: 5000,
+        atTop: false,
+        atBottom: false,
+        target: 'page',
+      });
+      expect(textOf(await handleScroll({ y: 800 }))).toBe('scrolled to y=800 of 5000');
+      scroll.mockResolvedValueOnce({
+        x: 0,
+        y: 4200,
+        height: 5000,
+        atTop: false,
+        atBottom: true,
+        target: 'page',
+      });
+      expect(textOf(await handleScroll({ to: 'bottom' }))).toBe(
+        'scrolled to y=4200 of 5000, at the bottom'
+      );
+      scroll.mockResolvedValueOnce({
+        x: 0,
+        y: 250,
+        height: 400,
+        atTop: false,
+        atBottom: false,
+        target: 'div#panel',
+      });
+      expect(textOf(await handleScroll({ uid: 'e3', y: 250 }))).toBe(
+        'scrolled in div#panel to y=250 of 400'
+      );
+      expect(scroll).toHaveBeenLastCalledWith({ uid: 'e3', x: undefined, y: 250, to: undefined });
     });
   });
 

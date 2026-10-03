@@ -41,7 +41,7 @@ export const evaluateScriptTool = {
       },
       timeout: {
         type: 'number',
-        description: 'Timeout in ms (default: 5000)',
+        description: 'Timeout in ms (default: 5000, max: 300000)',
       },
       sandbox: {
         type: 'string',
@@ -65,6 +65,9 @@ export const evaluateScriptTool = {
 
 // Constants
 const DEFAULT_TIMEOUT = 5000; // 5 seconds
+// A page can legitimately be waited on for minutes (a build, a slow API); the cap keeps a
+// runaway script from holding the session for longer than anyone would want.
+const MAX_TIMEOUT = 300000;
 
 export const handleEvaluateScript = defineToolHandler(
   async (args: unknown): Promise<McpToolResponse> => {
@@ -90,7 +93,7 @@ export const handleEvaluateScript = defineToolHandler(
     const { getFirefox } = await import('../index.js');
     const firefox = await getFirefox();
 
-    const scriptTimeout = timeout ?? DEFAULT_TIMEOUT;
+    const scriptTimeout = Math.min(Math.max(1, timeout ?? DEFAULT_TIMEOUT), MAX_TIMEOUT);
 
     // Prepare arguments: resolve UIDs to references shared ids if provided
     const resolvedArgs: Script.LocalValue[] = [];

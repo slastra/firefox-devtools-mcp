@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Toggles</title>
+    <style>
+      /* the styled-checkbox pattern: the input is clipped away, the label is the control */
+      .box input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        overflow: hidden;
+      }
+      .box span::before {
+        content: '\25A1';
+        margin-right: 6px;
+      }
+      .box input:checked + span::before {
+        content: '\25A0';
+      }
+      #clip {
+        overflow: hidden;
+        height: 40px;
+      }
+    </style>
+  </head>
+  <body style="width: 1400px">
+    <h1>Toggles</h1>
+    <label class="box"><input type="checkbox" name="ipv4" checked /><span>IPv4</span></label>
+    <label class="box"><input type="checkbox" name="ipv6" checked /><span>IPv6</span></label>
+    <input type="checkbox" id="plain" />
+    <label for="plain">Plain</label>
+    <div id="sw" role="switch" aria-checked="false" tabindex="0">Switch</div>
+    <span class="act"
+      ><svg width="16" height="16"><use href="#icon-edit"></use></svg
+    ></span>
+    <a id="go" href="#after">Go</a>
+    <button id="vanish">Vanish</button>
+    <h2 id="inert">Just a heading</h2>
+    <button id="counter" type="button">Count: <span id="n">0</span></button>
+    <article id="story">
+      <h2>Headline</h2>
+      <p>Body of the story.</p>
+    </article>
+    <div id="panel" style="overflow: auto; height: 60px">
+      <div style="height: 400px">
+        <span id="deep" style="display: block; margin-top: 300px">Deep in panel</span>
+      </div>
+    </div>
+    <div id="tall" style="height: 3000px"></div>
+    <p id="foot">Footer text</p>
+    <div id="clip">
+      <p style="height: 40px">visible</p>
+      <button id="clipped">Clipped</button>
+    </div>
+    <svg width="0" height="0">
+      <symbol id="icon-edit" viewBox="0 0 16 16"><path d="M2 14h12" /></symbol>
+    </svg>
+    <script>
+      document.getElementById('sw').addEventListener('click', function () {
+        this.setAttribute(
+          'aria-checked',
+          this.getAttribute('aria-checked') === 'true' ? 'false' : 'true'
+        );
+      });
+      document.getElementById('vanish').addEventListener('click', function () {
+        this.remove();
+      });
+      document.getElementById('counter').addEventListener('click', function () {
+        const n = document.getElementById('n');
+        n.textContent = String(Number(n.textContent) + 1);
+      });
+    </script>
+  </body>
+</html>

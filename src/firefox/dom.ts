@@ -5,6 +5,7 @@
 import { Key } from 'selenium-webdriver';
 import type { BrowsingContext, Input, Script } from 'webdriver-bidi-protocol';
 import type { BiDiFacade } from './bidi';
+import { Cursor } from './cursor.js';
 
 /**
  * Key names accepted by press_key. Names are matched case-insensitively.
@@ -153,7 +154,187 @@ function comboKeyActions({ modifiers, key }: KeyCombo): Input.KeySourceAction[] 
   return actions;
 }
 
+// Resolve the toggle behind a uid: the element itself when it is a native or ARIA toggle, or the
+// control a label points at. state is null when there is no toggle to speak of.
+const TOGGLE_STATE_SCRIPT = `
+(el) => {
+  const control = el instanceof HTMLLabelElement ? (el.control || el.querySelector('input')) : el;
+  if (control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio')) {
+    return { state: control.checked, via: control === el ? 'control' : 'label' };
+  }
+  const role = (el.getAttribute('role') || '').toLowerCase();
+  if (['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(role)) {
+    return { state: el.getAttribute('aria-checked') === 'true', via: 'control' };
+  }
+  return { state: null, via: 'control' };
+}
+`;
+
+// The element to click: a label wins over a control it hides; a hidden control with a label
+// elsewhere on the page is clicked through that label.
+const TOGGLE_TARGET_SCRIPT = `
+(el) => {
+  if (el instanceof HTMLLabelElement) return el;
+  if (el instanceof HTMLInputElement) {
+    const r = el.getBoundingClientRect();
+    const hidden = r.width <= 1 || r.height <= 1 || getComputedStyle(el).opacity === '0';
+    if (hidden && el.labels && el.labels.length) return el.labels[0];
+  }
+  return el;
+}
+`;
+
+// Resample a data-URL PNG on a canvas; resolves to the base64 body, or null when it is already narrow.
+const SCALE_SCRIPT = `
+(src, maxWidth) => new Promise((done) => {
+  const img = new Image();
+  img.onload = () => {
+    if (img.width <= maxWidth) { done(null); return; }
+    const scale = maxWidth / img.width;
+    const c = document.createElement('canvas');
+    c.width = maxWidth;
+    c.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    done(c.toDataURL('image/png').split(',')[1]);
+  };
+  img.onerror = () => done(null);
+  img.src = src;
+})
+`;
+
+// Arm a watch for what a person would notice after a click: content added,
+// removed or retyped, anything moving or resizing on screen (a layout
+// fingerprint, so a menu opening counts and a body class toggling with no
+// visible effect does not), the URL, focus landing on a new element, and
+// scroll. Attribute changes are not counted by themselves: sites with
+// document-level click handlers toggle classes on every click.
+const PROBE_ARM_SCRIPT = `
+() => {
+  const CURSOR = '__firefox_mcp_cursor';
+  const fingerprint = () => {
+    const all = document.body ? document.body.getElementsByTagName('*') : [];
+    const n = Math.min(all.length, 6000);
+    let h = 0;
+    for (let i = 0; i < n; i++) {
+      const e = all[i];
+      if (e.closest && e.closest('#' + CURSOR)) continue;
+      const r = e.getBoundingClientRect();
+      const v = (r.left | 0) * 31 + (r.top | 0) * 17 + (r.width | 0) * 7 + (r.height | 0);
+      h = (h * 33 + v + i) | 0;
+    }
+    return h + ':' + n;
+  };
+  const p = { muts: 0, fp: fingerprint(), url: location.href, active: document.activeElement, scroll: [scrollX, scrollY] };
+  p.obs = new MutationObserver((list) => {
+    for (const m of list) {
+      if (m.type === 'attributes') continue;
+      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      if (t && t.closest && t.closest('#' + CURSOR)) continue;
+      p.muts++;
+    }
+  });
+  p.obs.observe(document, { childList: true, characterData: true, subtree: true });
+  p.fingerprint = fingerprint;
+  window.__firefox_mcp_probe = p;
+  return true;
+}
+`;
+
+// Read the watch back and disarm it.
+const PROBE_READ_SCRIPT = `
+() => {
+  const p = window.__firefox_mcp_probe;
+  if (!p) return null;
+  p.obs.disconnect();
+  delete window.__firefox_mcp_probe;
+  const a = document.activeElement;
+  const focused = a !== p.active && a !== document.body && a !== document.documentElement;
+  return p.muts > 0 || p.fp !== p.fingerprint() || p.url !== location.href ||
+    focused || p.scroll[0] !== scrollX || p.scroll[1] !== scrollY;
+}
+`;
+
+/** Where a scroll ended. */
+export interface ScrollOutcome {
+  x: number;
+  y: number;
+  /** Total scrollable height of what was scrolled */
+  height: number;
+  atTop: boolean;
+  atBottom: boolean;
+  /** "page" or a tag#id of the scrolled ancestor */
+  target: string;
+}
+
+// Smooth-scroll the page or the scrollable ancestor of an element, then report the
+// position once the motion settles.
+const SCROLL_SCRIPT = `
+(el, dx, dy, to) => new Promise((done) => {
+  const scrollable = (n) => {
+    for (let c = n; c && c !== document.body && c !== document.documentElement; c = c.parentElement) {
+      const s = getComputedStyle(c);
+      if (/(auto|scroll)/.test(s.overflowY + s.overflowX) && c.scrollHeight > c.clientHeight + 1) return c;
+    }
+    return null;
+  };
+  const box = el ? scrollable(el) : null;
+  const target = box || window;
+  const pos = () => box
+    ? { x: box.scrollLeft, y: box.scrollTop, h: box.scrollHeight, c: box.clientHeight }
+    : { x: scrollX, y: scrollY, h: document.documentElement.scrollHeight, c: innerHeight };
+  const p0 = pos();
+  let x = p0.x + dx, y = p0.y + dy;
+  if (to === 'top') y = 0;
+  if (to === 'bottom') y = p0.h;
+  if (el && !box && dx === 0 && dy === 0 && !to) {
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+  } else {
+    target.scrollTo({ left: x, top: y, behavior: 'smooth' });
+  }
+  // Settle: the position has held still for 150 ms (smooth scrolling has no reliable end
+  // event everywhere), or 3 s have passed.
+  const started = Date.now();
+  let last = pos(), still = 0;
+  const tick = () => {
+    const p = pos();
+    still = (p.x === last.x && p.y === last.y) ? still + 50 : 0;
+    last = p;
+    if ((still >= 150 && Date.now() - started >= 100) || Date.now() - started > 3000) {
+      done({ x: Math.round(p.x), y: Math.round(p.y), height: p.h, atTop: p.y <= 0,
+        atBottom: p.y + p.c >= p.h - 1, target: box ? box.tagName.toLowerCase() + (box.id ? '#' + box.id : '') : 'page' });
+      return;
+    }
+    setTimeout(tick, 50);
+  };
+  setTimeout(tick, 50);
+})
+`;
+
+/** What a click left behind: where the page is now and whether the target survived it. */
+export interface ClickOutcome {
+  url: string;
+  attached: boolean;
+  /**
+   * False when nothing observable followed the click: no DOM mutation, no
+   * URL, focus or scroll change. A navigation counts as a change.
+   */
+  changed: boolean;
+}
+
+/** State change made by setCheckedByUid. */
+export interface CheckedOutcome {
+  before: boolean;
+  after: boolean;
+  /** Where the click landed: the control itself or the label in front of it */
+  via: 'control' | 'label';
+}
+
 export class DomInteractions {
+  private cursor: Cursor;
+
   constructor(
     private bidi: BiDiFacade,
     private resolveUid: (
@@ -162,7 +343,90 @@ export class DomInteractions {
     ) => Promise<Script.SharedReference> = () => {
       throw new Error('Not implemented');
     }
-  ) {}
+  ) {
+    this.cursor = new Cursor(bidi);
+  }
+
+  /**
+   * Where the page is after an action, and whether el is still in the
+   * document. A navigation leaves el stale, which reads as "gone".
+   */
+  private async outcome(
+    context: BrowsingContext.BrowsingContext,
+    el: Script.SharedReference,
+    changed = true
+  ): Promise<ClickOutcome> {
+    try {
+      const [url, attached] = await this.bidi.callFunction<[string, boolean]>(
+        context,
+        '(el) => [location.href, document.contains(el)]',
+        [el]
+      );
+      return { url, attached, changed };
+    } catch {
+      let url = '';
+      try {
+        url = await this.bidi.callFunction<string>(context, '() => location.href', []);
+      } catch {
+        // no page to ask
+      }
+      return { url, attached: false, changed: true };
+    }
+  }
+
+  /** Arm the change probe; best effort (a page that refuses scripts gets no verdict). */
+  private async armProbe(context: BrowsingContext.BrowsingContext): Promise<boolean> {
+    try {
+      await this.bidi.callFunction(context, PROBE_ARM_SCRIPT, []);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Read the probe; null when it could not be read (navigation, no probe). */
+  private async readProbe(context: BrowsingContext.BrowsingContext): Promise<boolean | null> {
+    try {
+      return await this.bidi.callFunction<boolean | null>(context, PROBE_READ_SCRIPT, []);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Give the page a frame and a moment to respond to an action. A handler
+   * that only kicks off a fetch shows nothing at first.
+   */
+  private async settle(context: BrowsingContext.BrowsingContext, ms = 50): Promise<void> {
+    try {
+      await this.bidi.callFunction(
+        context,
+        '() => new Promise((r) => requestAnimationFrame(() => r()))',
+        []
+      );
+    } catch {
+      // navigating; nothing to wait on
+    }
+    await new Promise((r) => setTimeout(r, ms));
+  }
+
+  private async pointerClick(
+    context: BrowsingContext.BrowsingContext,
+    el: Script.SharedReference,
+    dblClick = false
+  ): Promise<void> {
+    const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
+    const actions: Input.PointerSourceAction[] = [
+      { type: 'pointerMove', x, y },
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerUp', button: 0 },
+    ];
+    if (dblClick) {
+      actions.push({ type: 'pointerDown', button: 0 });
+      actions.push({ type: 'pointerUp', button: 0 });
+    }
+    await this.sendPointerActions(context, actions);
+  }
 
   /**
    * Wait until an element is visible, ignoring failures.
@@ -247,10 +511,13 @@ export class DomInteractions {
     context: BrowsingContext.BrowsingContext,
     uid: string,
     dblClick = false
-  ): Promise<void> {
+  ): Promise<ClickOutcome> {
     const el = await this.resolveUid(context, uid);
     await this.waitForVisible(context, el);
+    await this.cursor.moveTo(context, el);
     const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
+    // Armed after every scroll the click itself needs, so only the page's response counts.
+    const armed = await this.armProbe(context);
     const actions: Input.PointerSourceAction[] = [
       { type: 'pointerMove', x, y },
       { type: 'pointerDown', button: 0 },
@@ -261,6 +528,84 @@ export class DomInteractions {
       actions.push({ type: 'pointerUp', button: 0 });
     }
     await this.sendPointerActions(context, actions);
+    await this.settle(context, 200);
+    const seen = armed ? await this.readProbe(context) : null;
+    const changed = seen !== false; // null (navigated, or no probe) reads as changed
+    if (changed) {
+      await this.cursor.pulse(context);
+    } else {
+      await this.cursor.shake(context);
+    }
+    return await this.outcome(context, el, changed);
+  }
+
+  /**
+   * Scroll the page, or the nearest scrollable ancestor of a uid, and say
+   * where it ended up. Smooth so a person can follow it; the cursor stays
+   * put since it is fixed to the viewport.
+   */
+  async scroll(
+    context: BrowsingContext.BrowsingContext,
+    opts: {
+      uid?: string | undefined;
+      x?: number | undefined;
+      y?: number | undefined;
+      to?: 'top' | 'bottom' | undefined;
+    }
+  ): Promise<ScrollOutcome> {
+    const el = opts.uid ? await this.resolveUid(context, opts.uid) : null;
+    return await this.bidi.callFunction<ScrollOutcome>(context, SCROLL_SCRIPT, [
+      el ?? { type: 'null' },
+      { type: 'number', value: opts.x ?? 0 },
+      { type: 'number', value: opts.y ?? 0 },
+      opts.to ? { type: 'string', value: opts.to } : { type: 'null' },
+    ]);
+  }
+
+  /**
+   * The rendered text of one element, as a person reads it.
+   */
+  async textByUid(context: BrowsingContext.BrowsingContext, uid: string): Promise<string> {
+    const el = await this.resolveUid(context, uid);
+    const text = await this.bidi.callFunction<string | null>(
+      context,
+      '(el) => el.innerText ?? el.textContent',
+      [el]
+    );
+    return text ?? '';
+  }
+
+  /**
+   * Put a checkbox, radio or switch into a state. Idempotent: it clicks only
+   * when the state differs, and reads the state back afterwards. A label in
+   * front of a visually hidden control is clicked in its place, since that
+   * is what the page shows and what a person would click.
+   */
+  async setCheckedByUid(
+    context: BrowsingContext.BrowsingContext,
+    uid: string,
+    checked: boolean
+  ): Promise<CheckedOutcome> {
+    const el = await this.resolveUid(context, uid);
+    const read = async (): Promise<{ state: boolean | null; via: 'control' | 'label' }> =>
+      await this.bidi.callFunction(context, TOGGLE_STATE_SCRIPT, [el]);
+    const before = await read();
+    if (before.state === null) {
+      throw new Error(`${uid} is not a checkbox, radio, switch, or a label for one`);
+    }
+    if (before.state === checked) {
+      return { before: before.state, after: before.state, via: before.via };
+    }
+    const node = await this.bidi.callFunctionRaw(context, TOGGLE_TARGET_SCRIPT, [el]);
+    const target: Script.SharedReference =
+      node?.type === 'node' && node.sharedId ? { sharedId: node.sharedId } : el;
+    await this.waitForVisible(context, target, 2000);
+    await this.cursor.moveTo(context, target);
+    await this.pointerClick(context, target);
+    await this.cursor.pulse(context);
+    await this.settle(context);
+    const after = await read();
+    return { before: before.state, after: after.state ?? before.state, via: before.via };
   }
 
   /**
@@ -269,6 +614,7 @@ export class DomInteractions {
   async hoverByUid(context: BrowsingContext.BrowsingContext, uid: string): Promise<void> {
     const el = await this.resolveUid(context, uid);
     await this.waitForVisible(context, el);
+    await this.cursor.moveTo(context, el);
     const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
     await this.sendPointerActions(context, [{ type: 'pointerMove', x, y }]);
   }
@@ -282,6 +628,7 @@ export class DomInteractions {
     value: string
   ): Promise<void> {
     const el = await this.resolveUid(context, uid);
+    await this.cursor.moveTo(context, el);
     // Select the old content after focusing and delete it with a key press,
     // instead of assigning the value directly: a page that writes its own value
     // back on focus (such as a controlled React input that re-renders) would
@@ -464,6 +811,31 @@ export class DomInteractions {
       background: options.background === true,
     });
     return result.data;
+  }
+
+  /**
+   * Shrink a PNG to at most maxWidth pixels wide. There is no image library
+   * in the process, so the page does the resampling on a canvas: a data URL
+   * never taints it, and the page's own origin is irrelevant. Falls back to
+   * the original on any failure.
+   */
+  async scaleScreenshot(
+    context: BrowsingContext.BrowsingContext,
+    base64Png: string,
+    maxWidth?: number
+  ): Promise<string> {
+    if (!maxWidth || !(maxWidth > 0)) {
+      return base64Png;
+    }
+    try {
+      const out = await this.bidi.callFunction<string | null>(context, SCALE_SCRIPT, [
+        { type: 'string', value: 'data:image/png;base64,' + base64Png },
+        { type: 'number', value: Math.floor(maxWidth) },
+      ]);
+      return out || base64Png;
+    } catch {
+      return base64Png;
+    }
   }
 
   /**

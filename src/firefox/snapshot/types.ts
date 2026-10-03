@@ -100,7 +100,7 @@ export interface FindMatch {
   field?: string;
   href?: string;
   value?: string;
-  /** Present for checkbox, radio, and switch roles */
+  /** Present for checkbox, radio, and switch roles, and for a label whose control is one */
   checked?: boolean;
   visible: boolean;
   inViewport: boolean;

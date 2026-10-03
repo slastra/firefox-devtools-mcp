@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `find_elements` tool that locates elements by visible text, accessible name, ARIA role, or CSS selector and returns their UIDs without a full snapshot. Hidden, `aria-hidden`, and visually-hidden elements are skipped by default, a text match is reported as the enclosing link or button, toggles report their checked state, form controls report their name attribute and match on it, and the UIDs work with the existing UID tools
+- `set_checked_by_uid` tool that puts a checkbox, radio, or switch into a state, clicking only when it differs and reading the state back. It accepts the control or a label for it, and clicks the label when the control is visually hidden behind one
+- A visible cursor overlay that glides to the target of each UID action and pulses on click, so a driven session can be followed on screen. `FIREFOX_MCP_CURSOR=0` turns it off
+- `maxWidth` on `screenshot_page` and `screenshot_by_uid` scales the capture down before it is returned
+- `find_elements` reports a label's checked state and field when it fronts a hidden checkbox or radio, names icon-only controls from the SVG title, aria-label, or sprite id, and treats an element clipped by an overflow-hidden ancestor as hidden (offscreen when the ancestor scrolls)
+
+- `scroll` tool: smooth scroll by pixels, to the top or bottom, or to centre a uid; with a uid inside a scrollable panel the panel scrolls; reports where it ended and whether an edge was reached
+- `get_page_text` takes `selector` or `uid` to read one element's text instead of the whole page
+- `FIREFOX_MCP_SCREENSHOT_MAX_WIDTH` sets a default width cap for screenshots; `maxWidth: 0` asks for full size
+- The cursor overlay keeps its last position across same-origin navigations and shakes instead of pulsing when a click changed nothing
+
+### Changed
+- `click_by_uid` reports the page URL after the click, says when the clicked element left the document, and says when nothing a person would notice followed the click (no content change, nothing moved or resized on screen, no URL, focus or scroll change)
+- `set_viewport_size` sizes the content area through WebDriver BiDi instead of resizing the window, which tiling window managers ignore, and reports the size the viewport actually has
+- A navigation that lands on Firefox's certificate or network error page now says so, with the page and the `--acceptInsecureCerts` remedy, instead of an opaque BiDi "unknown error"
+- `evaluate_script` accepts timeouts up to five minutes; the transport deadline follows the script's instead of a fixed ten seconds
 
 ## [0.10.7] - 2026-10-28
 

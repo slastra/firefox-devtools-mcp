@@ -104,6 +104,55 @@ describe('Pages Tools', () => {
     });
   });
 
+  describe('get_page_text: selector and uid', () => {
+    let evaluate: ReturnType<typeof vi.fn>;
+    let textByUid: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.resetModules();
+      evaluate = vi.fn();
+      textByUid = vi.fn();
+      vi.doMock('../../../src/index.js', () => ({
+        args: { unrestrictedSavePaths: true },
+        getFirefox: vi.fn().mockResolvedValue({ evaluate, textByUid }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock('../../../src/index.js');
+      vi.restoreAllMocks();
+    });
+
+    it('should expose selector and uid options', () => {
+      const { properties } = getPageTextTool.inputSchema;
+      expect(properties?.selector.type).toBe('string');
+      expect(properties?.uid.type).toBe('string');
+    });
+
+    it('should read one element by uid', async () => {
+      textByUid.mockResolvedValue('Story text');
+      const { handleGetPageText } = await import('../../../src/tools/pages.js');
+      const result = await handleGetPageText({ uid: 'e7' });
+
+      expect(textByUid).toHaveBeenCalledWith('e7');
+      expect(evaluate).not.toHaveBeenCalled();
+      expect((result.content[0] as { text: string }).text).toContain('Story text');
+    });
+
+    it('should read one element by selector and report a miss', async () => {
+      evaluate.mockResolvedValueOnce({ text: 'Card text' });
+      const { handleGetPageText } = await import('../../../src/tools/pages.js');
+      const hit = await handleGetPageText({ selector: 'article' });
+      expect(evaluate.mock.calls[0][0]).toContain('"article"');
+      expect((hit.content[0] as { text: string }).text).toContain('Card text');
+
+      evaluate.mockResolvedValueOnce({ error: 'No element matches selector .missing' });
+      const miss = await handleGetPageText({ selector: '.missing' });
+      expect(miss.isError).toBe(true);
+      expect((miss.content[0] as { text: string }).text).toContain('No element matches');
+    });
+  });
+
   describe('Content Tools: handler behavior', () => {
     const LONG_TEXT = 'y'.repeat(30000);
     let tempDir: string;

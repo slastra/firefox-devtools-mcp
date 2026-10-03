@@ -3,6 +3,7 @@
  */
 
 import type { BrowsingContext } from 'webdriver-bidi-protocol';
+import { handleUidError } from '../utils/uid-helpers.js';
 import { successResponse, previewExcerpt, truncationFooter } from '../utils/response-helpers.js';
 import { saveOutput } from '../utils/save-output.js';
 import { READINESS_STATES, isReadinessState } from '../firefox/pages.js';
@@ -149,13 +150,23 @@ export const closePageTool = {
 export const getPageTextTool = {
   name: 'get_page_text',
   description:
-    'Get the visible text of the page (document.body.innerText). Caps at maxLength (default 20000 chars); saveTo saves the full text to a file.',
+    'Get the visible text of the page (document.body.innerText), or of one element given by selector or uid. Caps at maxLength (default 20000 chars); saveTo saves the full text to a file.',
   annotations: {
     readOnlyHint: true,
   },
   inputSchema: {
     type: 'object',
     properties: {
+      selector: {
+        type: 'string',
+        description:
+          'CSS selector; the text of the first matching element only (a card, an article, a table)',
+      },
+      uid: {
+        type: 'string',
+        description:
+          'Element UID from take_snapshot or find_elements; the text of that element only',
+      },
       maxLength: {
         type: 'number',
         description:
@@ -377,12 +388,35 @@ async function respondWithContent(
 export const handleGetPageText = defineToolHandler(async function handleGetPageText(
   args: unknown
 ): Promise<McpToolResponse> {
+  const { selector, uid } = (args ?? {}) as { selector?: string; uid?: string };
   const { getFirefox } = await import('../index.js');
   const firefox = await getFirefox();
 
-  const text = (await firefox.evaluate(
-    'document.body ? document.body.innerText : document.documentElement.innerText'
-  )) as string | null | undefined;
+  let text: string | null | undefined;
+  if (typeof uid === 'string' && uid !== '') {
+    try {
+      text = await firefox.textByUid(uid);
+    } catch (error) {
+      throw handleUidError(error as Error, uid);
+    }
+  } else if (typeof selector === 'string' && selector.trim() !== '') {
+    const found = (await firefox.evaluate(
+      `(function () {
+        let el;
+        try { el = document.querySelector(${JSON.stringify(selector)}); } catch (e) { return { error: 'Invalid selector syntax: ' + ${JSON.stringify(selector)} }; }
+        if (!el) return { error: 'No element matches selector ' + ${JSON.stringify(selector)} };
+        return { text: el.innerText ?? el.textContent ?? '' };
+      })()`
+    )) as { text?: string; error?: string };
+    if (found.error) {
+      throw new Error(found.error);
+    }
+    text = found.text;
+  } else {
+    text = (await firefox.evaluate(
+      'document.body ? document.body.innerText : document.documentElement.innerText'
+    )) as string | null | undefined;
+  }
 
   return respondWithContent(text ?? '', args, 'page-text', 'txt');
 });

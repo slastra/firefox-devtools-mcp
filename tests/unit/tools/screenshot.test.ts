@@ -184,6 +184,71 @@ describe('Screenshot Tools', () => {
     });
   });
 
+  describe('Handler: maxWidth behavior', () => {
+    const FAKE_BASE64 = Buffer.from('fake-png-data').toString('base64');
+    const SMALL_BASE64 = Buffer.from('small-png-data').toString('base64');
+    let scaleScreenshot: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      scaleScreenshot = vi.fn().mockResolvedValue(SMALL_BASE64);
+      vi.doMock('../../../src/index.js', () => ({
+        args: { unrestrictedSavePaths: true },
+        getFirefox: vi.fn().mockResolvedValue({
+          takeScreenshotPage: vi.fn().mockResolvedValue(FAKE_BASE64),
+          takeScreenshotByUid: vi.fn().mockResolvedValue(FAKE_BASE64),
+          scaleScreenshot,
+        }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should expose maxWidth on both tools', () => {
+      expect(screenshotPageTool.inputSchema.properties?.maxWidth.type).toBe('number');
+      expect(screenshotByUidTool.inputSchema.properties?.maxWidth.type).toBe('number');
+    });
+
+    it('should take the default width from the environment and let 0 opt out', async () => {
+      const { handleScreenshotPage, effectiveMaxWidth } = await import(
+        '../../../src/tools/screenshot.js'
+      );
+      vi.stubEnv('FIREFOX_MCP_SCREENSHOT_MAX_WIDTH', '1200');
+      expect(effectiveMaxWidth(undefined)).toBe(1200);
+      expect(effectiveMaxWidth(0)).toBeUndefined();
+      expect(effectiveMaxWidth(640)).toBe(640);
+      await handleScreenshotPage({});
+      expect(scaleScreenshot).toHaveBeenCalledWith(FAKE_BASE64, 1200);
+      scaleScreenshot.mockClear();
+      await handleScreenshotPage({ maxWidth: 0 });
+      expect(scaleScreenshot).not.toHaveBeenCalled();
+      vi.unstubAllEnvs();
+      expect(effectiveMaxWidth(undefined)).toBeUndefined();
+    });
+
+    it('should not scale when maxWidth is absent', async () => {
+      const { handleScreenshotPage } = await import('../../../src/tools/screenshot.js');
+      const result = await handleScreenshotPage({});
+
+      expect(scaleScreenshot).not.toHaveBeenCalled();
+      expect(result.content[0]).toHaveProperty('data', FAKE_BASE64);
+    });
+
+    it('should return the scaled image when maxWidth is given (page and uid)', async () => {
+      const { handleScreenshotPage, handleScreenshotByUid } = await import(
+        '../../../src/tools/screenshot.js'
+      );
+      const page = await handleScreenshotPage({ maxWidth: 800 });
+      const byUid = await handleScreenshotByUid({ uid: 'uid-1', maxWidth: 400 });
+
+      expect(scaleScreenshot).toHaveBeenNthCalledWith(1, FAKE_BASE64, 800);
+      expect(scaleScreenshot).toHaveBeenNthCalledWith(2, FAKE_BASE64, 400);
+      expect(page.content[0]).toHaveProperty('data', SMALL_BASE64);
+      expect(byUid.content[0]).toHaveProperty('data', SMALL_BASE64);
+    });
+  });
+
   describe('Handler: saveTo restriction', () => {
     const FAKE_BASE64 = Buffer.from('fake-png-data').toString('base64');
     const outside = join(tmpdir(), `screenshot-restrict-${process.pid}.png`);

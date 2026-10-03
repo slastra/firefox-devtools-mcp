@@ -31,6 +31,62 @@ export const clickByUidTool = {
   },
 } satisfies ToolDefinition;
 
+export const setCheckedByUidTool = {
+  name: 'set_checked_by_uid',
+  description:
+    'Put a checkbox, radio, or switch into a state by UID, clicking only if it differs, and report the state read back. Accepts the control or a label for it.',
+  annotations: {
+    readOnlyHint: false,
+    idempotentHint: true,
+  },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      uid: {
+        type: 'string',
+        description: 'Element UID from snapshot or find_elements: the control or its label',
+      },
+      checked: {
+        type: 'boolean',
+        description: 'Desired state',
+      },
+    },
+    required: ['uid', 'checked'],
+  },
+} satisfies ToolDefinition;
+
+export const scrollTool = {
+  name: 'scroll',
+  description:
+    'Scroll the page smoothly: by pixels (y, x), to the top or bottom, or so that a uid is centred; with a uid inside a scrollable panel, that panel scrolls instead. Reports where it ended and whether the top or bottom was reached.',
+  annotations: {
+    readOnlyHint: false,
+  },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      y: {
+        type: 'number',
+        description: 'Pixels to scroll down (negative scrolls up); a viewport is about 800',
+      },
+      x: {
+        type: 'number',
+        description: 'Pixels to scroll right (negative scrolls left)',
+      },
+      to: {
+        type: 'string',
+        enum: ['top', 'bottom'],
+        description: 'Jump to the top or bottom instead of a delta',
+      },
+      uid: {
+        type: 'string',
+        description:
+          'Element UID: with no delta, centre it in view; with a delta, scroll the panel that contains it',
+      },
+    },
+  },
+} satisfies ToolDefinition;
+
 export const hoverByUidTool = {
   name: 'hover_by_uid',
   description: 'Hover over element by UID.',
@@ -215,8 +271,81 @@ export const handleClickByUid = defineToolHandler(async function handleClickByUi
   const firefox = await getFirefox();
 
   try {
-    await firefox.clickByUid(uid, dblClick);
-    return successResponse(`${dblClick ? 'dblclick' : 'click'} ${uid}`);
+    const outcome = await firefox.clickByUid(uid, dblClick);
+    let text = `${dblClick ? 'dblclick' : 'click'} ${uid}`;
+    if (outcome.url) {
+      text += ` → ${outcome.url}`;
+    }
+    if (!outcome.attached) {
+      text += ' (element no longer in the document)';
+    } else if (!outcome.changed) {
+      text +=
+        ' (nothing changed: no visible content, layout, URL, focus or scroll change followed the click)';
+    }
+    return successResponse(text);
+  } catch (error) {
+    throw handleUidError(error as Error, uid);
+  }
+});
+
+export const handleScroll = defineToolHandler(async function handleScroll(
+  args: unknown
+): Promise<McpToolResponse> {
+  const { uid, x, y, to } = (args ?? {}) as {
+    uid?: string;
+    x?: number;
+    y?: number;
+    to?: 'top' | 'bottom';
+  };
+  if (to !== undefined && to !== 'top' && to !== 'bottom') {
+    throw new Error("to must be 'top' or 'bottom'");
+  }
+  if (!uid && !to && !x && !y) {
+    throw new Error('Give y or x pixels, to: top|bottom, or a uid to bring into view');
+  }
+
+  const { getFirefox } = await import('../index.js');
+  const firefox = await getFirefox();
+
+  try {
+    const r = await firefox.scroll({ uid, x, y, to });
+    const where = r.target === 'page' ? '' : ` in ${r.target}`;
+    const edge = r.atBottom ? ', at the bottom' : r.atTop ? ', at the top' : '';
+    return successResponse(
+      `scrolled${where} to y=${r.y}${r.x ? ` x=${r.x}` : ''} of ${r.height}${edge}`
+    );
+  } catch (error) {
+    throw uid ? handleUidError(error as Error, uid) : (error as Error);
+  }
+});
+
+export const handleSetCheckedByUid = defineToolHandler(async function handleSetCheckedByUid(
+  args: unknown
+): Promise<McpToolResponse> {
+  const { uid, checked } = args as { uid: string; checked: boolean };
+
+  if (!uid || typeof uid !== 'string') {
+    throw new Error('uid parameter is required and must be a string');
+  }
+  if (typeof checked !== 'boolean') {
+    throw new Error('checked parameter is required and must be a boolean');
+  }
+
+  const { getFirefox } = await import('../index.js');
+  const firefox = await getFirefox();
+
+  try {
+    const r = await firefox.setCheckedByUid(uid, checked);
+    if (r.before === r.after && r.after === checked) {
+      return successResponse(`${uid} already ${checked ? 'checked' : 'unchecked'}`);
+    }
+    const via = r.via === 'label' ? ' via its label' : '';
+    if (r.after !== checked) {
+      return successResponse(
+        `${uid} clicked${via} but is still ${r.after ? 'checked' : 'unchecked'}; the page may have refused the change`
+      );
+    }
+    return successResponse(`${uid} ${r.after ? 'checked' : 'unchecked'}${via}`);
   } catch (error) {
     throw handleUidError(error as Error, uid);
   }
@@ -436,6 +565,8 @@ export const module = defineModule({
     'Interact with the page via UID-based clicks, typing, key presses, drag, and uploads.',
   tools: [
     [clickByUidTool, handleClickByUid],
+    [setCheckedByUidTool, handleSetCheckedByUid],
+    [scrollTool, handleScroll],
     [hoverByUidTool, handleHoverByUid],
     [fillByUidTool, handleFillByUid],
     [dragByUidToUidTool, handleDragByUidToUid],

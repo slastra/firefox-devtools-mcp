@@ -2,7 +2,7 @@
  * Unit tests for utilities tools
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   acceptDialogTool,
   dismissDialogTool,
@@ -58,5 +58,37 @@ describe('Utilities Tools', () => {
       expect(required).toContain('width');
       expect(required).toContain('height');
     });
+  });
+});
+
+describe('handleSetViewportSize', () => {
+  let setViewportSize: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.resetModules();
+    setViewportSize = vi.fn();
+    vi.doMock('../../../src/index.js', () => ({
+      args: {},
+      getFirefox: vi.fn().mockResolvedValue({ setViewportSize }),
+    }));
+  });
+
+  afterEach(() => {
+    vi.doUnmock('../../../src/index.js');
+    vi.restoreAllMocks();
+  });
+
+  it('should confirm the size when the viewport took it', async () => {
+    setViewportSize.mockResolvedValue({ width: 900, height: 700 });
+    const { handleSetViewportSize } = await import('../../../src/tools/utilities.js');
+    const result = await handleSetViewportSize({ width: 900, height: 700 });
+    expect((result.content[0] as { text: string }).text).toBe('900x700');
+  });
+
+  it('should report the real size when the request was refused', async () => {
+    setViewportSize.mockResolvedValue({ width: 1520, height: 900 });
+    const { handleSetViewportSize } = await import('../../../src/tools/utilities.js');
+    const result = await handleSetViewportSize({ width: 900, height: 700 });
+    expect((result.content[0] as { text: string }).text).toContain('viewport is 1520x900');
   });
 });

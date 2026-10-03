@@ -15,6 +15,8 @@ import { getUid } from './uidRegistry.js';
 /**
  * Configuration
  */
+/** id of the cursor overlay src/firefox/cursor.ts injects; never reported */
+export const HARNESS_CURSOR_ID = '__firefox_mcp_cursor';
 const MAX_DEPTH = 10;
 const MAX_NODES = 1000;
 
@@ -75,6 +77,11 @@ export function walkTree(
 
     if (nodeCount >= MAX_NODES) {
       truncated = true;
+      return { node: null, relevantChildren: [] };
+    }
+
+    // The harness's own cursor overlay is not part of the page.
+    if (el.id === HARNESS_CURSOR_ID) {
       return { node: null, relevantChildren: [] };
     }
 

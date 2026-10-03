@@ -14,8 +14,8 @@ the Mozilla-internal build; the public package drops both.
 | Module                    | Tools | slim | basic | developer | mozilla | all |
 | ------------------------- | ----- | ---- | ----- | --------- | ------- | --- |
 | `pages`                   | 6     | yes  | yes   | yes       | yes     | yes |
-| `snapshot`                | 3     | yes  | yes   | yes       | yes     | yes |
-| `input`                   | 8     | yes  | yes   | yes       | yes     | yes |
+| `snapshot`                | 4     | yes  | yes   | yes       | yes     | yes |
+| `input`                   | 10    | yes  | yes   | yes       | yes     | yes |
 | `network`                 | 3     | -    | -     | yes       | yes     | yes |
 | `console`                 | 2     | -    | -     | yes       | yes     | yes |
 | `screenshot`              | 2     | yes  | yes   | yes       | yes     | yes |
@@ -128,10 +128,12 @@ Parameters:
 
 _Read-only._
 
-Get the visible text of the page (document.body.innerText). Caps at maxLength (default 20000 chars); saveTo saves the full text to a file.
+Get the visible text of the page (document.body.innerText), or of one element given by selector or uid. Caps at maxLength (default 20000 chars); saveTo saves the full text to a file.
 
 Parameters:
 
+- `selector` (string, optional) - CSS selector; the text of the first matching element only (a card, an article, a table)
+- `uid` (string, optional) - Element UID from take_snapshot or find_elements; the text of that element only
 - `maxLength` (number, optional) - Max characters to return inline (default: 20000). Ignored when saveTo is used.
 - `saveTo` (boolean | string, optional) - Save the full untruncated text to a file instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved text to return inline as a preview when saveTo is used. Omit for no preview.
@@ -156,6 +158,21 @@ Parameters:
 - `selector` (string, optional) - CSS selector to scope snapshot to specific element (e.g., "#app")
 - `saveTo` (boolean | string, optional) - Save the complete snapshot text to a file (ignores maxLines) instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.
+
+### `find_elements`
+
+_Read-only._
+
+Find elements by visible text, accessible name, ARIA role, or CSS selector and get their UIDs without a full snapshot. Hidden and zero-size elements are skipped unless visibleOnly is false; a text match returns the innermost matching element. The UIDs work with click_by_uid, fill_by_uid, and the other UID tools.
+
+Parameters:
+
+- `text` (string, optional) - Case-insensitive substring of the element text, accessible name (aria-label, label, placeholder, title, alt), or form control name attribute
+- `exact` (boolean, optional) - Require the whole text or name to equal text (default: false)
+- `role` (string, optional) - ARIA role, explicit or implicit from the tag: link, button, textbox, checkbox, combobox, heading, ...
+- `selector` (string, optional) - CSS selector restricting the candidates. Every element it selects is considered, not only the first.
+- `visibleOnly` (boolean, optional) - Skip hidden and zero-size elements (default: true)
+- `limit` (number, optional) - Max matches to return (default: 20, max: 100)
 
 ### `resolve_uid_to_selector`
 
@@ -185,6 +202,26 @@ Parameters:
 
 - `uid` (string, required) - Element UID from snapshot
 - `dblClick` (boolean, optional) - Double-click (default: false)
+
+### `set_checked_by_uid`
+
+Put a checkbox, radio, or switch into a state by UID, clicking only if it differs, and report the state read back. Accepts the control or a label for it.
+
+Parameters:
+
+- `uid` (string, required) - Element UID from snapshot or find_elements: the control or its label
+- `checked` (boolean, required) - Desired state
+
+### `scroll`
+
+Scroll the page smoothly: by pixels (y, x), to the top or bottom, or so that a uid is centred; with a uid inside a scrollable panel, that panel scrolls instead. Reports where it ended and whether the top or bottom was reached.
+
+Parameters:
+
+- `y` (number, optional) - Pixels to scroll down (negative scrolls up); a viewport is about 800
+- `x` (number, optional) - Pixels to scroll right (negative scrolls left)
+- `to` (`top` | `bottom`, optional) - Jump to the top or bottom instead of a delta
+- `uid` (string, optional) - Element UID: with no delta, centre it in view; with a delta, scroll the panel that contains it
 
 ### `hover_by_uid`
 
@@ -339,6 +376,7 @@ Parameters:
 
 - `fullPage` (boolean, optional) - Capture the whole scrollable document (default: false)
 - `saveTo` (boolean | string, optional) - Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `maxWidth` (number, optional) - Scale the image down so it is at most this many pixels wide (aspect kept). A confirm-by-looking capture of a wide page rarely needs more than 1000. FIREFOX_MCP_SCREENSHOT_MAX_WIDTH sets a default; 0 asks for full size.
 
 ### `screenshot_by_uid`
 
@@ -350,6 +388,7 @@ Parameters:
 
 - `uid` (string, required) - Element UID from snapshot
 - `saveTo` (boolean | string, optional) - Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `maxWidth` (number, optional) - Scale the image down so it is at most this many pixels wide (aspect kept). A confirm-by-looking capture of a wide page rarely needs more than 1000. FIREFOX_MCP_SCREENSHOT_MAX_WIDTH sets a default; 0 asks for full size.
 
 ## print
 
@@ -587,7 +626,7 @@ Parameters:
 
 - `function` (string, required) - JS function string, e.g. () => document.title
 - `args` (array of object, optional) - UIDs to pass as function arguments
-- `timeout` (number, optional) - Timeout in ms (default: 5000)
+- `timeout` (number, optional) - Timeout in ms (default: 5000, max: 300000)
 - `sandbox` (string, optional) - Evaluate in an isolated sandbox realm with this name instead of the page realm. The sandbox shares the page DOM and keeps the native built-ins even where the page overrode them. Page-defined globals and expandos are invisible from the sandbox, and vice-versa. The same name reuses the same sandbox across calls; omit to evaluate in the page realm.
 - `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved result to return inline as a preview when saveTo is used. Omit for no preview.
