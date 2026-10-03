@@ -292,10 +292,12 @@ describe('Snapshot Tools', () => {
     });
     let root: Node;
     let context: string;
+    let truncated: boolean;
 
     beforeEach(async () => {
       vi.resetModules();
       context = 'ctx-1';
+      truncated = false;
       root = {
         uid: 'e0',
         role: 'list',
@@ -306,7 +308,7 @@ describe('Snapshot Tools', () => {
         args: {},
         getFirefox: vi.fn().mockResolvedValue({
           takeSnapshot: vi.fn(async () => ({
-            json: { root: structuredClone(root), truncated: false },
+            json: { root: structuredClone(root), truncated },
           })),
           getCurrentContextId: () => context,
           clearSnapshot: vi.fn(),
@@ -348,7 +350,17 @@ describe('Snapshot Tools', () => {
       const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
       await handleTakeSnapshot({});
       const text = textOf(await handleTakeSnapshot({ diff: true }));
-      expect(text).toBe('Snapshot diff: nothing changed since the previous snapshot (4 nodes)');
+      expect(text).toBe('Snapshot diff: nothing changed in the 4 nodes compared');
+    });
+
+    it('says a truncated snapshot compares only the start of the page', async () => {
+      truncated = true;
+      const { handleTakeSnapshot } = await import('../../../src/tools/snapshot.js');
+      await handleTakeSnapshot({});
+      const text = textOf(await handleTakeSnapshot({ diff: true }));
+      expect(text).toBe(
+        'Snapshot diff [DOM truncated]: nothing changed in the 4 nodes compared\n\nThe page has more than a snapshot holds, so a change further down does not show here; scope with selector to compare a region.'
+      );
     });
 
     it('keeps a baseline per tab and per options', async () => {

@@ -260,14 +260,18 @@ export const handleTakeSnapshot = defineToolHandler(async function handleTakeSna
           if (snapshot.json.truncated) {
             head += ' [DOM truncated]';
           }
+          // A truncated snapshot holds the start of the page only; say what was compared.
+          const reach = snapshot.json.truncated
+            ? '\n\nThe page has more than a snapshot holds, so a change further down does not show here; scope with selector to compare a region.'
+            : '';
           if (d.lines.length === 0) {
             return successResponse(
-              `${head}: nothing changed since the previous snapshot (${d.unchanged} nodes)`
+              `${head}: nothing changed in the ${d.unchanged} nodes compared${reach}`
             );
           }
           head += `: ${d.added} added, ${d.removed} removed, ${d.changed} changed, ${d.unchanged} unchanged\n\n`;
           const shown = d.lines.slice(0, maxLines);
-          let out = head + shown.join('\n');
+          let out = head + shown.join('\n') + reach;
           if (d.lines.length > maxLines) {
             out +=
               '\n\n' +

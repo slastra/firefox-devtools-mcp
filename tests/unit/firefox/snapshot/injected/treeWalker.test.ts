@@ -170,26 +170,27 @@ describe('treeWalker', () => {
   });
 
   describe('limits', () => {
-    it('sets truncated=true when MAX_DEPTH (10) is exceeded', () => {
-      // Build a DOM tree 12 levels deep with semantic (relevant) nodes
-      let html = '';
-      for (let i = 0; i < 12; i++) {
-        html += '<nav>';
-      }
-      html += '<button>deep</button>';
-      for (let i = 0; i < 12; i++) {
-        html += '</nav>';
-      }
-      document.body.innerHTML = html;
+    it('sets truncated=true when MAX_DEPTH (32) snapshot levels are exceeded', () => {
+      // 34 nested semantic (relevant) nodes
+      document.body.innerHTML = '<nav>'.repeat(34) + '<button>deep</button>' + '</nav>'.repeat(34);
 
       const result = walkTree(document.body, 1);
       expect(result.truncated).toBe(true);
     });
 
-    it('sets truncated=true when MAX_NODES (1000) is exceeded', () => {
+    it('does not count wrappers left out of the snapshot towards the depth', () => {
+      // 40 plain divs deep, as framework markup nests, around one button
+      document.body.innerHTML = '<div>'.repeat(40) + '<button>deep</button>' + '</div>'.repeat(40);
+
+      const result = walkTree(document.body, 1);
+      expect(result.truncated).toBe(false);
+      expect(JSON.stringify(result.tree)).toContain('"name":"deep"');
+    });
+
+    it('sets truncated=true when MAX_NODES (5000) is exceeded', () => {
       // Use groups of 100 to avoid O(n²) sibling counting in selector generation
       let html = '';
-      for (let g = 0; g < 11; g++) {
+      for (let g = 0; g < 51; g++) {
         html += '<nav>';
         for (let i = 0; i < 100; i++) {
           html += `<button>b${g * 100 + i}</button>`;
@@ -200,13 +201,13 @@ describe('treeWalker', () => {
 
       const result = walkTree(document.body, 1);
       expect(result.truncated).toBe(true);
-      // Should cap around 1000 nodes (body + navs + buttons)
-      expect(result.nodeCount).toBeLessThan(1100);
-    }, 30000);
+      // Should cap around 5000 nodes (body + navs + buttons)
+      expect(result.nodeCount).toBeLessThan(5100);
+    }, 60000);
 
     it('still enforces MAX_NODES when uids are reused', () => {
       let html = '';
-      for (let g = 0; g < 11; g++) {
+      for (let g = 0; g < 51; g++) {
         html += '<nav>';
         for (let i = 0; i < 100; i++) {
           html += `<button>b${g * 100 + i}</button>`;
@@ -220,8 +221,8 @@ describe('treeWalker', () => {
       const second = walkTree(document.body, first.nextElementId);
 
       expect(second.truncated).toBe(true);
-      expect(second.nodeCount).toBeLessThan(1100);
-    }, 30000);
+      expect(second.nodeCount).toBeLessThan(5100);
+    }, 60000);
   });
 
   describe('uid stability', () => {

@@ -17,8 +17,12 @@ import { getUid } from './uidRegistry.js';
  */
 /** id of the cursor overlay src/firefox/cursor.ts injects; never reported */
 export const HARNESS_CURSOR_ID = '__firefox_mcp_cursor';
-const MAX_DEPTH = 10;
-const MAX_NODES = 1000;
+// Depth counts levels of the snapshot, not of the DOM: frameworks wrap content in many
+// irrelevant elements, and counting those cut off whole sections of ordinary pages.
+const MAX_DEPTH = 32;
+// Guards the recursion against pathological nesting.
+const MAX_DOM_DEPTH = 512;
+const MAX_NODES = 5000;
 
 /**
  * Tree walker options
@@ -68,9 +72,13 @@ export function walkTree(
   let truncated = false;
   const newUids = new Map<string, Element>();
 
-  function walk(el: Element, depth: number): WalkResult {
+  /**
+   * @param depth Nesting in the DOM, from the root
+   * @param level Nesting in the snapshot: the number of included ancestors
+   */
+  function walk(el: Element, depth: number, level: number): WalkResult {
     // Check limits
-    if (depth > MAX_DEPTH) {
+    if (level > MAX_DEPTH || depth > MAX_DOM_DEPTH) {
       truncated = true;
       return { node: null, relevantChildren: [] };
     }
@@ -110,7 +118,7 @@ export function walkTree(
 
         if (iframeDoc?.body) {
           // Same-origin iframe - traverse it
-          const iframeResult = walk(iframeDoc.body, depth + 1);
+          const iframeResult = walk(iframeDoc.body, depth + 1, level + 1);
           if (iframeResult.node) {
             iframeResult.node.isIframe = true;
             iframeResult.node.frameSrc = iframe.src;
@@ -133,7 +141,7 @@ export function walkTree(
           continue;
         }
 
-        const childResult = walk(child, depth + 1);
+        const childResult = walk(child, depth + 1, elementIsRelevant ? level + 1 : level);
 
         if (childResult.node) {
           // Child is relevant, include it
@@ -210,7 +218,7 @@ export function walkTree(
     return { node, relevantChildren: [] };
   }
 
-  const result = walk(rootElement, 0);
+  const result = walk(rootElement, 0, 0);
 
   return {
     tree: result.node,

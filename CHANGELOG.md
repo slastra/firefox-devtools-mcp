@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `evaluate_script` accepts timeouts up to five minutes; the transport deadline follows the script's instead of a fixed ten seconds
 
 ### Fixed
+- Snapshots no longer drop content nested more than ten elements deep in the DOM: the depth limit counts levels of the snapshot (now 32), not wrapper elements, which left most of an ordinary news or app page out. The node limit is raised from 1000 to 5000
+- A `take_snapshot` diff over a truncated snapshot says that it compared only the start of the page instead of reporting that nothing changed
 - Tool calls made in parallel before Firefox was running each launched it: the second launch was refused ("Maximum number of active sessions") and the first failed while cleaning up. Concurrent calls now wait on one launch
 
 ## [0.10.7] - 2026-10-28
