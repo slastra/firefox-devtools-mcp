@@ -38,6 +38,8 @@ let nextLaunchOptions: FirefoxLaunchOptions | null = null;
 let existingFirefoxReconnectOptions: FirefoxLaunchOptions | null = null;
 // Warning generated during Firefox startup, surfaced in the first tool response.
 let pendingWarning: string | null = null;
+// A connection being made; concurrent first tool calls wait on it instead of launching another.
+let connecting: Promise<FirefoxDevTools> | null = null;
 
 /**
  * Reset Firefox instance (used when disconnection is detected).
@@ -78,6 +80,9 @@ export function getFirefoxIfRunning(): FirefoxDevTools | null {
 }
 
 export async function getFirefox(): Promise<FirefoxDevTools> {
+  if (connecting) {
+    return await connecting;
+  }
   // If we have an existing instance, verify it's still connected
   if (firefox) {
     const isConnected = await firefox.ensureConnected();
@@ -89,6 +94,15 @@ export async function getFirefox(): Promise<FirefoxDevTools> {
     }
   }
 
+  connecting = connectFirefox();
+  try {
+    return await connecting;
+  } finally {
+    connecting = null;
+  }
+}
+
+async function connectFirefox(): Promise<FirefoxDevTools> {
   // No existing instance - create new connection
   log('Initializing Firefox DevTools connection...');
 
@@ -141,15 +155,16 @@ export async function getFirefox(): Promise<FirefoxDevTools> {
     };
   }
 
-  firefox = new FirefoxDevTools(options);
+  const instance = new FirefoxDevTools(options);
+  firefox = instance;
   try {
-    await firefox.connect();
+    await instance.connect();
     log('Firefox DevTools connection established');
-    if (firefox.getOptions().connectExisting === true) {
-      existingFirefoxReconnectOptions = { ...firefox.getOptions() };
+    if (instance.getOptions().connectExisting === true) {
+      existingFirefoxReconnectOptions = { ...instance.getOptions() };
     }
-    pendingWarning = firefox.getAndClearProfileWarning();
-    return firefox;
+    pendingWarning = instance.getAndClearProfileWarning();
+    return instance;
   } catch (error) {
     existingFirefoxReconnectOptions = null;
     // Clean up before discarding — ensures the geckodriver process is killed
@@ -158,8 +173,10 @@ export async function getFirefox(): Promise<FirefoxDevTools> {
     // leave geckodriver running with an active Marionette session, causing
     // "Connection attempt denied because an active session has been found"
     // on the next connect attempt.
-    await firefox.close();
-    firefox = null;
+    await instance.close();
+    if (firefox === instance) {
+      firefox = null;
+    }
     throw error;
   }
 }

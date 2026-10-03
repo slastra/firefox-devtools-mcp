@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Any other navigation that fails with BiDi's opaque "unknown error" is checked against where the tab is: if the requested origin loaded (waiting up to five seconds for a document still loading), `navigate_page` succeeds and notes the error; otherwise the error names the URL and ready state the tab is at
 - `evaluate_script` accepts timeouts up to five minutes; the transport deadline follows the script's instead of a fixed ten seconds
 
+### Fixed
+- Tool calls made in parallel before Firefox was running each launched it: the second launch was refused ("Maximum number of active sessions") and the first failed while cleaning up. Concurrent calls now wait on one launch
+
 ## [0.10.7] - 2026-10-28
 
 ### Added

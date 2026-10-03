@@ -546,3 +546,89 @@ describe('FirefoxCore connect() BiDi endpoint check', () => {
     expect(core.getCurrentContextId()).toBe('mock-context-id');
   });
 });
+
+describe('getFirefox() under concurrent first calls', () => {
+  it('launches once and hands every caller the same instance', async () => {
+    vi.resetModules();
+    let launches = 0;
+    let release: () => void = () => {};
+    const ready = new Promise<void>((r) => (release = r));
+
+    vi.doMock('@/firefox/index.js', () => ({
+      FirefoxDevTools: class {
+        connected = false;
+
+        constructor() {
+          launches++;
+        }
+
+        async connect(): Promise<void> {
+          await ready;
+          this.connected = true;
+        }
+
+        async close(): Promise<void> {}
+
+        async ensureConnected(): Promise<boolean> {
+          return this.connected;
+        }
+
+        getAndClearProfileWarning(): null {
+          return null;
+        }
+
+        getOptions(): Record<string, unknown> {
+          return {};
+        }
+      },
+    }));
+
+    const index = await import('@/index.js');
+    const calls = [index.getFirefox(), index.getFirefox(), index.getFirefox()];
+    release();
+    const [a, b, c] = await Promise.all(calls);
+
+    expect(launches).toBe(1);
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    expect(await index.getFirefox()).toBe(a);
+  });
+
+  it('lets every waiting caller see a failed launch, and retries on the next call', async () => {
+    vi.resetModules();
+    let attempt = 0;
+
+    vi.doMock('@/firefox/index.js', () => ({
+      FirefoxDevTools: class {
+        async connect(): Promise<void> {
+          attempt++;
+          await new Promise((r) => setTimeout(r, 10));
+          if (attempt === 1) {
+            throw new Error('Firefox did not start');
+          }
+        }
+
+        async close(): Promise<void> {}
+
+        async ensureConnected(): Promise<boolean> {
+          return true;
+        }
+
+        getAndClearProfileWarning(): null {
+          return null;
+        }
+
+        getOptions(): Record<string, unknown> {
+          return {};
+        }
+      },
+    }));
+
+    const index = await import('@/index.js');
+    const results = await Promise.allSettled([index.getFirefox(), index.getFirefox()]);
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(attempt).toBe(1);
+    await expect(index.getFirefox()).resolves.toBeDefined();
+    expect(attempt).toBe(2);
+  });
+});
