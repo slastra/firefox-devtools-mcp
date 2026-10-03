@@ -203,6 +203,56 @@ describe('PageManagement', () => {
     });
   });
 
+  describe('navigate: an unexplained "unknown error"', () => {
+    // The tab answers each page read with the next of these [documentURI or href, readyState] pairs.
+    function failingNavigation(reads: Array<[string, string]>) {
+      const { pages, sendBiDiCommand } = createMocks();
+      sendBiDiCommand.mockImplementation(async (method: string) => {
+        if (method === 'browsingContext.navigate') {
+          throw new Error('BiDi error: "unknown error"');
+        }
+        const [a, b] = reads.length > 1 ? reads.shift()! : reads[0];
+        return {
+          type: 'success',
+          result: {
+            type: 'array',
+            value: [
+              { type: 'string', value: a },
+              { type: 'string', value: b },
+            ],
+          },
+        };
+      });
+      return pages;
+    }
+
+    it('returns a note when the requested page loaded anyway', async () => {
+      const pages = failingNavigation([
+        [HTTPS_URL, HTTPS_URL],
+        [HTTPS_URL, 'loading'],
+        [HTTPS_URL, 'interactive'],
+      ]);
+      await expect(pages.navigate(HTTPS_URL)).resolves.toBe(
+        'the navigation reported an error, but the page loaded'
+      );
+    });
+
+    it('says where the tab is when the page did not load', async () => {
+      const pages = failingNavigation([
+        ['about:blank', 'about:blank'],
+        ['about:blank', 'complete'],
+      ]);
+      await expect(pages.navigate(HTTPS_URL)).rejects.toThrow(
+        `Navigation to ${HTTPS_URL} failed (BiDi: unknown error); the tab is at about:blank (readyState complete)`
+      );
+    });
+
+    it('still explains a certificate error page first', async () => {
+      const pages = failingNavigation([['about:certerror?e=nssBadCert', HTTPS_URL]]);
+      await expect(pages.navigate(HTTPS_URL)).rejects.toThrow(`Certificate error for ${HTTPS_URL}`);
+    });
+  });
+
   describe('createNewPage', () => {
     it('uses BiDi navigate', async () => {
       // createNewPage needs real driver methods for switchTo/getWindowHandle

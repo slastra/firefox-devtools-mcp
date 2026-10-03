@@ -69,12 +69,12 @@ function sameUrl(a: string, b: string): boolean {
  * from the one asked for, the title, and what stands in the way (an HTTP
  * error, a bot check, a sign-in form, a page that is still empty).
  */
-export function describeLanding(requested: string, landing: Landing): string {
+export function describeLanding(requested: string, landing: Landing, extra: string[] = []): string {
   let out = sameUrl(requested, landing.url) ? requested : `${landing.url} (from ${requested})`;
   if (landing.title) {
     out += ` "${landing.title}"`;
   }
-  const notes: string[] = [];
+  const notes: string[] = [...extra];
   if (landing.status !== null && landing.status >= 400) {
     notes.push(`HTTP ${landing.status}`);
   }
@@ -96,13 +96,15 @@ export function describeLanding(requested: string, landing: Landing): string {
 
 async function landedAt(
   firefox: { landing(): Promise<Landing> },
-  requested: string
+  requested: string,
+  note?: string
 ): Promise<string> {
+  const extra = note ? [note] : [];
   try {
-    return describeLanding(requested, await firefox.landing());
+    return describeLanding(requested, await firefox.landing(), extra);
   } catch {
     // pages that refuse scripts (about:, moz-extension:) are reported as asked
-    return requested;
+    return extra.length > 0 ? `${requested} (${extra.join('; ')})` : requested;
   }
 }
 
@@ -334,10 +336,10 @@ export const handleNavigatePage = defineToolHandler(async function handleNavigat
     throw new Error('No page selected');
   }
 
-  await firefox.navigate(url, waitFor);
+  const note = await firefox.navigate(url, waitFor);
 
   return successResponse(
-    `[${selectedIdx}] → ${await landedAt(firefox, url)}${waitSuffix(waitFor)}`
+    `[${selectedIdx}] → ${await landedAt(firefox, url, note)}${waitSuffix(waitFor)}`
   );
 });
 

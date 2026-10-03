@@ -247,11 +247,12 @@ export class FirefoxClient {
   // Pages / Navigation
   // ============================================================================
 
-  async navigate(url: string, wait?: BrowsingContext.ReadinessState): Promise<void> {
+  /** Returns a note when the navigation needs one, such as an error that did not stop the page */
+  async navigate(url: string, wait?: BrowsingContext.ReadinessState): Promise<string | undefined> {
     if (!this.pages) {
       throw new Error('Not connected');
     }
-    await this.pages.navigate(url, wait);
+    return await this.pages.navigate(url, wait);
   }
 
   async navigateBack(): Promise<void> {

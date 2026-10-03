@@ -355,6 +355,15 @@ describe('Pages Tools', () => {
       vi.resetModules();
     });
 
+    it('reports a note from navigate even when the page cannot be asked where it is', async () => {
+      navigate.mockResolvedValueOnce('the navigation reported an error, but the page loaded');
+      const { handleNavigatePage } = await import('../../../src/tools/pages.js');
+      const result = await handleNavigatePage({ url: 'https://example.com' });
+      expect((result.content[0] as { type: 'text'; text: string }).text).toBe(
+        '[0] → https://example.com (the navigation reported an error, but the page loaded)'
+      );
+    });
+
     it('passes an explicit wait through to navigate', async () => {
       const { handleNavigatePage } = await import('../../../src/tools/pages.js');
       const result = await handleNavigatePage({ url: 'https://example.com', wait: 'complete' });

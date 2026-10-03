@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `set_viewport_size` sizes the content area through WebDriver BiDi instead of resizing the window, which tiling window managers ignore, and reports the size the viewport actually has
 - `navigate_page` and `new_page` report where the tab landed: the final URL when a redirect moved it, the title, an HTTP error status, a bot check or captcha a person has to pass (Cloudflare, Turnstile, reCAPTCHA, hCaptcha, DataDome, PerimeterX; invisible captchas are ignored), and a visible sign-in form. A page with almost no text yet, such as a single-page app still fetching its content, gets up to three seconds to render, and the wait is reported
 - A navigation that lands on Firefox's certificate or network error page now says so, with the page and the `--acceptInsecureCerts` remedy, instead of an opaque BiDi "unknown error"
+- Any other navigation that fails with BiDi's opaque "unknown error" is checked against where the tab is: if the requested origin loaded (waiting up to five seconds for a document still loading), `navigate_page` succeeds and notes the error; otherwise the error names the URL and ready state the tab is at
 - `evaluate_script` accepts timeouts up to five minutes; the transport deadline follows the script's instead of a fixed ten seconds
 
 ## [0.10.7] - 2026-10-28

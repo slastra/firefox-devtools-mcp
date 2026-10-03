@@ -170,7 +170,10 @@ export class PageManagement {
    * @param waitOverride - Explicit readiness state to wait for. When omitted,
    *   common schemes wait for "interactive" and uncommon schemes do not wait.
    */
-  async navigate(url: string, waitOverride?: BrowsingContext.ReadinessState): Promise<void> {
+  async navigate(
+    url: string,
+    waitOverride?: BrowsingContext.ReadinessState
+  ): Promise<string | undefined> {
     const contextId = this.getCurrentContextId();
     if (!contextId) {
       throw new Error(`Cannot navigate: no browsing context ID`);
@@ -197,15 +200,66 @@ export class PageManagement {
       if (!/unknown error/i.test(message)) {
         throw error;
       }
-      const shown = await this.describeErrorPage();
-      if (shown === null) {
+      const shown = await this.describeErrorPage(message);
+      if (shown !== null) {
+        throw new Error(shown);
+      }
+      // Otherwise the error says nothing about the page, which may well have loaded.
+      const where = await this.whereAfterError(url);
+      if (!where) {
         throw error;
       }
-      throw new Error(shown);
+      if (where.loaded) {
+        log(`Navigated to: ${url} (BiDi reported "unknown error")`);
+        return 'the navigation reported an error, but the page loaded';
+      }
+      throw new Error(
+        `Navigation to ${url} failed (BiDi: unknown error); the tab is at ${where.url} (readyState ${where.readyState})`
+      );
     }
 
     logDebug(`BiDi navigate (wait:${wait}) to: ${url}`);
     log(`Navigated to: ${url}`);
+    return undefined;
+  }
+
+  /**
+   * Where the tab is after a navigation failed with no explanation, and
+   * whether the requested origin loaded there anyway (waiting up to five
+   * seconds for a document that is still loading). null when the tab cannot
+   * be asked.
+   */
+  private async whereAfterError(
+    requested: string
+  ): Promise<{ url: string; readyState: string; loaded: boolean } | null> {
+    let origin: string;
+    try {
+      origin = new URL(requested).origin;
+    } catch {
+      return null;
+    }
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      let url: string;
+      let readyState: string;
+      try {
+        [url, readyState] = await this.callInPage<[string, string]>(
+          '() => [location.href, document.readyState]'
+        );
+      } catch {
+        return null;
+      }
+      let sameOrigin = false;
+      try {
+        sameOrigin = new URL(url).origin === origin;
+      } catch {
+        // an about: page
+      }
+      if (!sameOrigin || readyState !== 'loading' || Date.now() > deadline) {
+        return { url, readyState, loaded: sameOrigin && readyState !== 'loading' };
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
   }
 
   /**
@@ -232,7 +286,7 @@ export class PageManagement {
    * error pages Firefox draws in place of the site, or null when the tab
    * is not on one of them.
    */
-  private async describeErrorPage(): Promise<string | null> {
+  private async describeErrorPage(bidiMessage: string): Promise<string | null> {
     try {
       const [uri, target] = await this.callInPage<[string, string]>(
         '() => [document.documentURI, location.href]'
@@ -245,6 +299,10 @@ export class PageManagement {
       }
       if (uri.startsWith('about:neterror')) {
         return `Network error for ${target}: Firefox is showing its error page (${uri.split('?')[0]}). Check the host, port and protocol.`;
+      }
+      if (uri.startsWith('about:blocked')) {
+        const reason = new URLSearchParams(uri.split('?')[1] ?? '').get('e') ?? 'blocked';
+        return `Blocked by Safe Browsing (${reason}): Firefox is showing its warning page instead of ${target}. ${bidiMessage}`;
       }
       return null;
     } catch {
