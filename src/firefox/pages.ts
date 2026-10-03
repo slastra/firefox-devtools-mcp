@@ -69,23 +69,28 @@ export interface Landing {
   settledMs: number;
 }
 
-// Markers of the challenge pages and captchas in front of a site. An invisible captcha (reCAPTCHA
-// v3, an invisible hCaptcha) scores visitors without asking anything, so it is not reported.
+// Markers of the challenge pages and captchas in front of a site. A captcha or widget that is not
+// on screen (reCAPTCHA v3, an invisible hCaptcha or Turnstile) scores visitors without asking
+// anything, so it is not reported.
 const LANDING_SCRIPT = `
 () => {
   const nav = performance.getEntriesByType('navigation')[0];
   const status = nav && nav.responseStatus > 0 ? nav.responseStatus : null;
   const has = (sel) => !!document.querySelector(sel);
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 30 && r.height > 30 && getComputedStyle(el).visibility !== 'hidden';
+  };
   const frames = [...document.querySelectorAll('iframe[src]')]
-    .map((f) => f.src)
-    .filter((src) => !src.includes('size=invisible'));
+    .filter((f) => shown(f) && !f.src.includes('size=invisible'))
+    .map((f) => f.src);
   const framed = (...hosts) => frames.some((src) => hosts.some((h) => src.includes(h)));
   const scripts = [...document.scripts].map((s) => s.src || '');
   let challenge = null;
   if (document.title === 'Just a moment...' || has('#challenge-form') || has('#challenge-running') ||
       scripts.some((src) => src.includes('/cdn-cgi/challenge-platform/h/'))) {
     challenge = 'Cloudflare challenge';
-  } else if (has('.cf-turnstile') || framed('challenges.cloudflare.com')) {
+  } else if ([...document.querySelectorAll('.cf-turnstile')].some(shown) || framed('challenges.cloudflare.com')) {
     challenge = 'Cloudflare Turnstile';
   } else if (framed('google.com/recaptcha', 'recaptcha.net/recaptcha')) {
     challenge = 'reCAPTCHA';
