@@ -162,8 +162,8 @@ export class FirefoxClient {
 
   // UID-based input methods
 
-  async clickByUid(uid: string, dblClick = false): Promise<ClickOutcome> {
-    return await this.getDom().clickByUid(this.getContext(), uid, dblClick);
+  async clickByUid(uid: string, dblClick = false, force = false): Promise<ClickOutcome> {
+    return await this.getDom().clickByUid(this.getContext(), uid, dblClick, force);
   }
 
   async scroll(opts: {

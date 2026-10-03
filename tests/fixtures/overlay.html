@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Overlay</title>
+    <style>
+      body {
+        margin: 0;
+        font: 16px sans-serif;
+      }
+      #banner {
+        position: fixed;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 120px;
+        background: #333;
+        color: #fff;
+        z-index: 10;
+      }
+      #toast {
+        position: fixed;
+        left: 0;
+        top: 200px;
+        width: 400px;
+        height: 60px;
+        background: #555;
+        z-index: 10;
+      }
+      main {
+        padding-top: 20px;
+      }
+      #partly {
+        margin-left: 300px;
+        width: 300px;
+        height: 40px;
+      }
+      #partly-cover {
+        position: absolute;
+        left: 400px;
+        top: 300px;
+        width: 100px;
+        height: 60px;
+        background: #900;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="banner" role="dialog" aria-label="Cookie consent">
+      We use cookies.
+      <button id="accept">Accept all</button>
+    </div>
+    <main>
+      <button id="covered" style="margin-top: 40px">Covered</button>
+      <p id="count">clicks: 0</p>
+      <button id="toast-target" style="position: absolute; top: 210px; left: 20px">
+        Behind toast
+      </button>
+      <button id="partly" style="position: absolute; top: 310px">Partly covered</button>
+      <div id="partly-cover"></div>
+      <shadow-button id="host" style="position: absolute; top: 400px; left: 20px"></shadow-button>
+    </main>
+    <script>
+      let clicks = 0;
+      const count = (name) => () => {
+        clicks++;
+        document.getElementById('count').textContent = 'clicks: ' + clicks + ' (' + name + ')';
+      };
+      for (const id of ['covered', 'toast-target', 'partly', 'accept']) {
+        document.getElementById(id).addEventListener('click', count(id));
+      }
+      document.getElementById('accept').addEventListener('click', () => {
+        document.getElementById('banner').remove();
+      });
+      window.showToast = (ms) => {
+        const t = document.createElement('div');
+        t.id = 'toast';
+        t.textContent = 'Saved';
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), ms);
+      };
+      customElements.define(
+        'shadow-button',
+        class extends HTMLElement {
+          connectedCallback() {
+            const root = this.attachShadow({ mode: 'open' });
+            root.innerHTML = '<button style="padding: 10px">Shadow button</button>';
+            this.addEventListener('click', count('host'));
+          }
+        }
+      );
+    </script>
+  </body>
+</html>

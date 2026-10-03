@@ -161,7 +161,7 @@ describe('Input Tools', () => {
       const { handleClickByUid } = await import('../../../src/tools/input.js');
       const result = await handleClickByUid({ uid: 'e5' });
 
-      expect(clickByUid).toHaveBeenCalledWith('e5', undefined);
+      expect(clickByUid).toHaveBeenCalledWith('e5', undefined, undefined);
       expect(textOf(result)).toBe('click e5 → https://example.test/#settings');
     });
 
@@ -191,6 +191,27 @@ describe('Input Tools', () => {
       expect(textOf(result)).toBe(
         'dblclick e5 → https://example.test/next (element no longer in the document)'
       );
+    });
+
+    it('should pass force through and keep a covered-target refusal intact', async () => {
+      clickByUid.mockRejectedValueOnce(
+        new Error(
+          'e3 is covered by div#banner dialog "Cookie consent" (fixed); nothing was clicked. Dismiss it first, or pass force: true to click through it.'
+        )
+      );
+      const { handleClickByUid } = await import('../../../src/tools/input.js');
+      const refused = await handleClickByUid({ uid: 'e3' });
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toContain('e3 is covered by div#banner dialog "Cookie consent"');
+
+      clickByUid.mockResolvedValueOnce({
+        url: 'https://example.test/',
+        attached: true,
+        changed: true,
+        opened: [],
+      });
+      await handleClickByUid({ uid: 'e3', force: true });
+      expect(clickByUid).toHaveBeenLastCalledWith('e3', undefined, true);
     });
 
     it('should name a tab the click opened by its list_pages index', async () => {

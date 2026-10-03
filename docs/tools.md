@@ -200,12 +200,13 @@ Interact with the page via UID-based clicks, typing, key presses, drag, and uplo
 
 ### `click_by_uid`
 
-Click element by UID. Set dblClick for double-click.
+Click element by UID. Set dblClick for double-click. A click on an element covered by another (a cookie banner, a modal) is refused, naming the cover.
 
 Parameters:
 
 - `uid` (string, required) - Element UID from snapshot
 - `dblClick` (boolean, optional) - Double-click (default: false)
+- `force` (boolean, optional) - Activate the target even when another element (a banner, a modal) covers it, with a script click on the element itself instead of a pointer click (the page sees an untrusted event). By default a covered click is refused and the cover is named.
 
 ### `set_checked_by_uid`
 

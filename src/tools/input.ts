@@ -11,7 +11,8 @@ import type { McpToolResponse } from '../types/common.js';
 // Tool definitions
 export const clickByUidTool = {
   name: 'click_by_uid',
-  description: 'Click element by UID. Set dblClick for double-click.',
+  description:
+    'Click element by UID. Set dblClick for double-click. A click on an element covered by another (a cookie banner, a modal) is refused, naming the cover.',
   annotations: {
     readOnlyHint: false,
   },
@@ -25,6 +26,11 @@ export const clickByUidTool = {
       dblClick: {
         type: 'boolean',
         description: 'Double-click (default: false)',
+      },
+      force: {
+        type: 'boolean',
+        description:
+          'Activate the target even when another element (a banner, a modal) covers it, with a script click on the element itself instead of a pointer click (the page sees an untrusted event). By default a covered click is refused and the cover is named.',
       },
     },
     required: ['uid'],
@@ -261,7 +267,7 @@ export const typeTextTool = {
 export const handleClickByUid = defineToolHandler(async function handleClickByUid(
   args: unknown
 ): Promise<McpToolResponse> {
-  const { uid, dblClick } = args as { uid: string; dblClick?: boolean };
+  const { uid, dblClick, force } = args as { uid: string; dblClick?: boolean; force?: boolean };
 
   if (!uid || typeof uid !== 'string') {
     throw new Error('uid parameter is required and must be a string');
@@ -271,7 +277,7 @@ export const handleClickByUid = defineToolHandler(async function handleClickByUi
   const firefox = await getFirefox();
 
   try {
-    const outcome = await firefox.clickByUid(uid, dblClick);
+    const outcome = await firefox.clickByUid(uid, dblClick, force);
     let text = `${dblClick ? 'dblclick' : 'click'} ${uid}`;
     if (outcome.url) {
       text += ` → ${outcome.url}`;

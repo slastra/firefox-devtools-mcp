@@ -313,6 +313,53 @@ const SCROLL_SCRIPT = `
 })
 `;
 
+// Is el what a pointer at (x, y) would hit? A label for el counts as el. When something else is
+// on top of the centre, four inset points are tried before giving up; the answer is a point that
+// reaches el, or a description of what covers it (the fixed, sticky or dialog container a person
+// would have to dismiss, when there is one).
+const HIT_TEST_SCRIPT = `
+(el, x, y) => {
+  const root = el.getRootNode();
+  const at = (px, py) => (root.elementFromPoint ? root : document).elementFromPoint(px, py);
+  const reaches = (hit) => {
+    if (!hit || hit === el || el.contains(hit)) return true;
+    const label = hit.closest && hit.closest('label');
+    return !!label && (label === el || label.control === el || label.contains(el));
+  };
+  if (reaches(at(x, y))) return { ok: true, x, y };
+  const r = el.getBoundingClientRect();
+  const clampX = (v) => Math.min(Math.max(v, 1), innerWidth - 1);
+  const clampY = (v) => Math.min(Math.max(v, 1), innerHeight - 1);
+  for (const [fx, fy] of [[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) {
+    const px = clampX(r.left + r.width * fx), py = clampY(r.top + r.height * fy);
+    if (reaches(at(px, py))) return { ok: true, x: px, y: py };
+  }
+  const hit = at(x, y);
+  const pinned = (n) => {
+    const s = getComputedStyle(n);
+    return s.position === 'fixed' || s.position === 'sticky' ? s.position : '';
+  };
+  let cover = hit;
+  for (let n = hit; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+    const role = n.getAttribute('role');
+    if (pinned(n) || n.tagName === 'DIALOG' || role === 'dialog' || role === 'alertdialog' || n.getAttribute('aria-modal') === 'true') {
+      cover = n;
+      break;
+    }
+  }
+  const name = (cover.getAttribute('aria-label') || cover.getAttribute('title') || cover.innerText || '')
+    .replace(/\\s+/g, ' ').trim().slice(0, 50);
+  const cls = typeof cover.className === 'string' && cover.className.trim() ? '.' + cover.className.trim().split(/\\s+/)[0] : '';
+  const role = cover.getAttribute('role') || (cover.tagName === 'DIALOG' ? 'dialog' : '');
+  const where = pinned(cover);
+  return {
+    ok: false,
+    cover: cover.tagName.toLowerCase() + (cover.id ? '#' + cover.id : cls) + (role ? ' ' + role : '') +
+      (name ? ' "' + name + '"' : '') + (where ? ' (' + where + ')' : ''),
+  };
+}
+`;
+
 // Rendered text of an element (the body by default), with the visible headings inside it so the
 // text can be cut into sections.
 const TEXT_WITH_HEADINGS_SCRIPT = `
@@ -473,12 +520,41 @@ export class DomInteractions {
     await new Promise((r) => setTimeout(r, ms));
   }
 
+  /**
+   * A point where a pointer reaches el. Something on top of it (a banner, a
+   * modal, a toast) would take the click instead, so wait up to 1.5 s for it
+   * to clear and then refuse, naming what covers el.
+   */
+  private async hitPoint(
+    context: BrowsingContext.BrowsingContext,
+    el: Script.SharedReference,
+    label: string
+  ): Promise<{ x: number; y: number }> {
+    const deadline = Date.now() + 1500;
+    for (;;) {
+      const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
+      const hit = await this.bidi.callFunction<
+        { ok: true; x: number; y: number } | { ok: false; cover: string }
+      >(context, HIT_TEST_SCRIPT, [el, { type: 'number', value: x }, { type: 'number', value: y }]);
+      if (hit.ok) {
+        return { x: hit.x, y: hit.y };
+      }
+      if (Date.now() > deadline) {
+        throw new Error(
+          `${label} is covered by ${hit.cover}; nothing was clicked. Dismiss it first, or pass force: true to click through it.`
+        );
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
   private async pointerClick(
     context: BrowsingContext.BrowsingContext,
     el: Script.SharedReference,
+    label: string,
     dblClick = false
   ): Promise<void> {
-    const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
+    const { x, y } = await this.hitPoint(context, el, label);
     const actions: Input.PointerSourceAction[] = [
       { type: 'pointerMove', x, y },
       { type: 'pointerDown', button: 0 },
@@ -573,25 +649,41 @@ export class DomInteractions {
   async clickByUid(
     context: BrowsingContext.BrowsingContext,
     uid: string,
-    dblClick = false
+    dblClick = false,
+    force = false
   ): Promise<ClickOutcome> {
     const el = await this.resolveUid(context, uid);
     await this.waitForVisible(context, el);
     await this.cursor.moveTo(context, el);
-    const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
+    // force activates the element itself: a pointer at its position would only reach the cover.
+    const point = force ? null : await this.hitPoint(context, el, uid);
     // Armed after every scroll the click itself needs, so only the page's response counts.
     const armed = await this.armProbe(context);
     const contextsBefore = await this.topLevelContexts();
-    const actions: Input.PointerSourceAction[] = [
-      { type: 'pointerMove', x, y },
-      { type: 'pointerDown', button: 0 },
-      { type: 'pointerUp', button: 0 },
-    ];
-    if (dblClick) {
-      actions.push({ type: 'pointerDown', button: 0 });
-      actions.push({ type: 'pointerUp', button: 0 });
+    if (point) {
+      const actions: Input.PointerSourceAction[] = [
+        { type: 'pointerMove', x: point.x, y: point.y },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerUp', button: 0 },
+      ];
+      if (dblClick) {
+        actions.push({ type: 'pointerDown', button: 0 });
+        actions.push({ type: 'pointerUp', button: 0 });
+      }
+      await this.sendPointerActions(context, actions);
+    } else {
+      await this.bidi.callFunction(
+        context,
+        `(el, dbl) => {
+          el.click();
+          if (dbl) {
+            el.click();
+            el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+          }
+        }`,
+        [el, { type: 'boolean', value: dblClick }]
+      );
     }
-    await this.sendPointerActions(context, actions);
     await this.settle(context, 200);
     const seen = armed ? await this.readProbe(context) : null;
     const opened = await this.openedSince(contextsBefore);
@@ -690,7 +782,7 @@ export class DomInteractions {
       node?.type === 'node' && node.sharedId ? { sharedId: node.sharedId } : el;
     await this.waitForVisible(context, target, 2000);
     await this.cursor.moveTo(context, target);
-    await this.pointerClick(context, target);
+    await this.pointerClick(context, target, uid);
     await this.cursor.pulse(context);
     await this.settle(context);
     const after = await read();
@@ -704,7 +796,7 @@ export class DomInteractions {
     const el = await this.resolveUid(context, uid);
     await this.waitForVisible(context, el);
     await this.cursor.moveTo(context, el);
-    const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
+    const { x, y } = await this.hitPoint(context, el, uid);
     await this.sendPointerActions(context, [{ type: 'pointerMove', x, y }]);
   }
 
