@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `click_by_uid` reports the page URL after the click, says when the clicked element left the document, and says when nothing a person would notice followed the click (no content change, nothing moved or resized on screen, no URL, focus or scroll change)
+- `click_by_uid` names any tab or window the click opened, such as a `target="_blank"` link, by its `list_pages` index, and says the current tab stays selected
 - `set_viewport_size` sizes the content area through WebDriver BiDi instead of resizing the window, which tiling window managers ignore, and reports the size the viewport actually has
 - A navigation that lands on Firefox's certificate or network error page now says so, with the page and the `--acceptInsecureCerts` remedy, instead of an opaque BiDi "unknown error"
 - `evaluate_script` accepts timeouts up to five minutes; the transport deadline follows the script's instead of a fixed ten seconds

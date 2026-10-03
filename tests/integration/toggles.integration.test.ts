@@ -103,6 +103,24 @@ describe('Toggles, click outcome, cursor, scaling', () => {
     expect(JSON.stringify(snapshot.json)).not.toContain('__firefox_mcp_cursor');
   }, 20000);
 
+  it('click_by_uid reports a tab the click opened and keeps the current one', async () => {
+    const before = String(await firefox.evaluate('location.href'));
+    const out = await firefox.clickByUid(await uidOf('Pop out'));
+    expect(out.changed).toBe(true);
+    expect(out.opened).toHaveLength(1);
+    expect(out.opened[0].url).toMatch(/toggles\.html#popped$/);
+    expect(await firefox.evaluate('location.href')).toBe(before);
+
+    await firefox.refreshTabs();
+    const idx = firefox.getTabs().findIndex((t) => t.actor === out.opened[0].context);
+    expect(idx).toBeGreaterThan(-1);
+    await firefox.closeTab(idx);
+    await firefox.refreshTabs();
+    const home = firefox.getTabs().findIndex((t) => t.url === before);
+    await firefox.selectTab(home);
+    expect(await firefox.evaluate('location.href')).toBe(before);
+  }, 20000);
+
   it('click_by_uid tells an inert click from one that changed something', async () => {
     const inert = await firefox.clickByUid(await uidOf('Just a heading'));
     expect(inert).toMatchObject({ attached: true, changed: false });

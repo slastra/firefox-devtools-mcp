@@ -132,13 +132,17 @@ describe('Input Tools', () => {
 
   describe('handleClickByUid', () => {
     let clickByUid: ReturnType<typeof vi.fn>;
+    let refreshTabs: ReturnType<typeof vi.fn>;
+    let getTabs: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
       vi.resetModules();
       clickByUid = vi.fn();
+      refreshTabs = vi.fn().mockResolvedValue(undefined);
+      getTabs = vi.fn().mockReturnValue([]);
       vi.doMock('../../../src/index.js', () => ({
         args: {},
-        getFirefox: vi.fn().mockResolvedValue({ clickByUid }),
+        getFirefox: vi.fn().mockResolvedValue({ clickByUid, refreshTabs, getTabs }),
       }));
     });
 
@@ -152,6 +156,7 @@ describe('Input Tools', () => {
         url: 'https://example.test/#settings',
         attached: true,
         changed: true,
+        opened: [],
       });
       const { handleClickByUid } = await import('../../../src/tools/input.js');
       const result = await handleClickByUid({ uid: 'e5' });
@@ -165,6 +170,7 @@ describe('Input Tools', () => {
         url: 'https://example.test/',
         attached: true,
         changed: false,
+        opened: [],
       });
       const { handleClickByUid } = await import('../../../src/tools/input.js');
       const result = await handleClickByUid({ uid: 'e7' });
@@ -177,12 +183,34 @@ describe('Input Tools', () => {
         url: 'https://example.test/next',
         attached: false,
         changed: true,
+        opened: [],
       });
       const { handleClickByUid } = await import('../../../src/tools/input.js');
       const result = await handleClickByUid({ uid: 'e5', dblClick: true });
 
       expect(textOf(result)).toBe(
         'dblclick e5 → https://example.test/next (element no longer in the document)'
+      );
+    });
+
+    it('should name a tab the click opened by its list_pages index', async () => {
+      clickByUid.mockResolvedValue({
+        url: 'https://example.test/',
+        attached: true,
+        changed: true,
+        opened: [{ context: 'ctx-2', url: 'https://docs.example.test/confidence' }],
+      });
+      getTabs.mockReturnValue([
+        { actor: 'ctx-0', title: 'a', url: 'about:blank' },
+        { actor: 'ctx-1', title: 'b', url: 'https://example.test/' },
+        { actor: 'ctx-2', title: 'c', url: 'https://docs.example.test/confidence' },
+      ]);
+      const { handleClickByUid } = await import('../../../src/tools/input.js');
+      const result = await handleClickByUid({ uid: 'e0' });
+
+      expect(refreshTabs).toHaveBeenCalled();
+      expect(textOf(result)).toBe(
+        'click e0 → https://example.test/ (opened a new tab: [2] https://docs.example.test/confidence; this tab stays selected, use select_page to switch)'
       );
     });
   });

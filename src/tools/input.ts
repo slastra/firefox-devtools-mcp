@@ -276,7 +276,15 @@ export const handleClickByUid = defineToolHandler(async function handleClickByUi
     if (outcome.url) {
       text += ` → ${outcome.url}`;
     }
-    if (!outcome.attached) {
+    if (outcome.opened.length > 0) {
+      await firefox.refreshTabs();
+      const tabs = firefox.getTabs();
+      const named = outcome.opened.map(({ context, url }) => {
+        const idx = tabs.findIndex((t) => t.actor === context);
+        return `${idx >= 0 ? `[${idx}] ` : ''}${url}`;
+      });
+      text += ` (opened ${named.length === 1 ? 'a new tab' : `${named.length} new tabs`}: ${named.join(', ')}; this tab stays selected, use select_page to switch)`;
+    } else if (!outcome.attached) {
       text += ' (element no longer in the document)';
     } else if (!outcome.changed) {
       text +=

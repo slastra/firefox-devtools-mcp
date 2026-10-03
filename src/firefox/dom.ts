@@ -322,6 +322,8 @@ export interface ClickOutcome {
    * URL, focus or scroll change. A navigation counts as a change.
    */
   changed: boolean;
+  /** Tabs or windows the click opened, such as a target="_blank" link */
+  opened: Array<{ context: string; url: string }>;
 }
 
 /** State change made by setCheckedByUid. */
@@ -362,7 +364,7 @@ export class DomInteractions {
         '(el) => [location.href, document.contains(el)]',
         [el]
       );
-      return { url, attached, changed };
+      return { url, attached, changed, opened: [] };
     } catch {
       let url = '';
       try {
@@ -370,7 +372,40 @@ export class DomInteractions {
       } catch {
         // no page to ask
       }
-      return { url, attached: false, changed: true };
+      return { url, attached: false, changed: true, opened: [] };
+    }
+  }
+
+  private async topLevelContexts(): Promise<Map<string, string>> {
+    try {
+      const tree = await this.bidi.sendCommand('browsingContext.getTree', { maxDepth: 0 });
+      return new Map(tree.contexts.map((c) => [c.context, c.url]));
+    } catch {
+      return new Map();
+    }
+  }
+
+  /**
+   * Top-level contexts that exist now but not in before. A tab opened by a
+   * click starts on about:blank; wait briefly for it to name where it is
+   * going.
+   */
+  private async openedSince(
+    before: Map<string, string>
+  ): Promise<Array<{ context: string; url: string }>> {
+    if (before.size === 0) {
+      return [];
+    }
+    const deadline = Date.now() + 1000;
+    for (;;) {
+      const now = await this.topLevelContexts();
+      const opened = [...now]
+        .filter(([context]) => !before.has(context))
+        .map(([context, url]) => ({ context, url }));
+      if (!opened.some((o) => o.url === 'about:blank') || Date.now() > deadline) {
+        return opened;
+      }
+      await new Promise((r) => setTimeout(r, 100));
     }
   }
 
@@ -518,6 +553,7 @@ export class DomInteractions {
     const { x, y } = await this.scrollAndGetInViewCenterPoint(context, el);
     // Armed after every scroll the click itself needs, so only the page's response counts.
     const armed = await this.armProbe(context);
+    const contextsBefore = await this.topLevelContexts();
     const actions: Input.PointerSourceAction[] = [
       { type: 'pointerMove', x, y },
       { type: 'pointerDown', button: 0 },
@@ -530,13 +566,15 @@ export class DomInteractions {
     await this.sendPointerActions(context, actions);
     await this.settle(context, 200);
     const seen = armed ? await this.readProbe(context) : null;
-    const changed = seen !== false; // null (navigated, or no probe) reads as changed
+    const opened = await this.openedSince(contextsBefore);
+    // null (navigated, or no probe) reads as changed, and so does a new tab
+    const changed = seen !== false || opened.length > 0;
     if (changed) {
       await this.cursor.pulse(context);
     } else {
       await this.cursor.shake(context);
     }
-    return await this.outcome(context, el, changed);
+    return { ...(await this.outcome(context, el, changed)), opened };
   }
 
   /**
