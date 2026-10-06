@@ -329,6 +329,33 @@ describe('snapshot.injected - findElements', () => {
       expect(result.nextElementId).toBe(snapshot.nextElementId);
     });
 
+    it('does not reuse UIDs when overlapping calls are handed the same counter', () => {
+      document.body.innerHTML = '<h2>Old Hearts</h2><input placeholder="Search">';
+
+      // Two tool calls in flight together both start from the host's counter before either reports back
+      const heading = findElements(0, { text: 'old hearts' });
+      const input = findElements(0, { role: 'textbox' });
+
+      expect(heading.matches[0].uid).toBe('e0');
+      expect(input.matches[0].uid).toBe('e1');
+      expect(resolveUid('e0')).toBe(document.querySelector('h2'));
+      expect(resolveUid('e1')).toBe(document.querySelector('input'));
+    });
+
+    it('does not reuse UIDs when a snapshot overlaps a find', () => {
+      document.body.innerHTML = '<button>Go</button><a href="#">Next</a>';
+
+      const found = findElements(0, { text: 'go' });
+      const snapshot = createSnapshot(0);
+      const button = document.querySelector('button')!;
+
+      expect(resolveUid(found.matches[0].uid)).toBe(button);
+      expect(snapshot.nextElementId).toBeGreaterThan(found.nextElementId);
+      for (let id = found.nextElementId; id < snapshot.nextElementId; id++) {
+        expect(resolveUid(`e${id}`)).not.toBe(button);
+      }
+    });
+
     it('does not mint UIDs for matches beyond the limit', () => {
       document.body.innerHTML = '<button>A</button><button>A</button><button>A</button>';
 

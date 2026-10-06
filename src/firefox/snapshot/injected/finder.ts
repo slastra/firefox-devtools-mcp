@@ -8,7 +8,7 @@
 import { getElementName } from './attributeCollector.js';
 import { isVisible } from './elementCollector.js';
 import { HARNESS_CURSOR_ID } from './treeWalker.js';
-import { getUid, registerUids } from './uidRegistry.js';
+import { firstFreeElementId, getUid, registerUids } from './uidRegistry.js';
 import type { FindMatch, FindQuery, FindResult } from '../types.js';
 
 const DEFAULT_LIMIT = 20;
@@ -122,7 +122,7 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
   const limit = Math.min(Math.max(1, query.limit ?? DEFAULT_LIMIT), MAX_LIMIT);
   const selected = withVisibility.slice(0, limit);
 
-  let elementId = nextElementId;
+  let elementId = firstFreeElementId(nextElementId);
   const newUids = new Map<string, Element>();
   const matches: FindMatch[] = selected.map(({ el, visible, inViewport }) => {
     let uid = getUid(el);
@@ -132,7 +132,7 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
     }
     return describe(el, uid, visible, inViewport);
   });
-  registerUids(newUids);
+  registerUids(newUids, elementId);
 
   return { matches, total: withVisibility.length, nextElementId: elementId };
 }

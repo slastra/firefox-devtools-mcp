@@ -5,7 +5,7 @@
 
 import { walkTree, type TreeWalkerOptions } from './treeWalker.js';
 import type { TreeWalkerResult } from './treeWalker.js';
-import { clearRegistry, lookupElement, registerUids } from './uidRegistry.js';
+import { clearRegistry, firstFreeElementId, lookupElement, registerUids } from './uidRegistry.js';
 import { generateCssSelector } from './selectorGenerator.js';
 import { findElements } from './finder.js';
 import type { FindQuery, FindResult } from '../types.js';
@@ -70,7 +70,11 @@ export function createSnapshot(
     if (options?.includeAll !== undefined) {
       treeOptions.includeAll = options.includeAll;
     }
-    const { newUids, ...result } = walkTree(rootElement, nextElementId, treeOptions);
+    const { newUids, ...result } = walkTree(
+      rootElement,
+      firstFreeElementId(nextElementId),
+      treeOptions
+    );
 
     if (!result.tree) {
       throw new Error('Failed to generate tree');
@@ -78,7 +82,7 @@ export function createSnapshot(
 
     // Only remember the new UIDs now that the snapshot is complete: the caller stores the returned
     // nextElementId, so UIDs from a failed snapshot must not stay resolvable.
-    registerUids(newUids);
+    registerUids(newUids, result.nextElementId);
 
     return result;
   } catch {

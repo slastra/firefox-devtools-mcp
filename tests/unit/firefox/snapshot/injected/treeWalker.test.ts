@@ -217,7 +217,7 @@ describe('treeWalker', () => {
       document.body.innerHTML = html;
 
       const first = walkTree(document.body, 1);
-      registerUids(first.newUids);
+      registerUids(first.newUids, first.nextElementId);
       const second = walkTree(document.body, first.nextElementId);
 
       expect(second.truncated).toBe(true);
@@ -230,7 +230,7 @@ describe('treeWalker', () => {
       document.body.innerHTML = '<button>A</button><button>B</button>';
 
       const first = walkTree(document.body, 0);
-      registerUids(first.newUids);
+      registerUids(first.newUids, first.nextElementId);
       const second = walkTree(document.body, first.nextElementId);
 
       const childUids = (result: typeof first) => result.tree!.children.map((c) => c.uid);
@@ -245,7 +245,7 @@ describe('treeWalker', () => {
       document.body.innerHTML = '<button>A</button>';
 
       const first = walkTree(document.body, 0);
-      registerUids(first.newUids);
+      registerUids(first.newUids, first.nextElementId);
       const firstUids = first.tree!.children.map((c) => c.uid);
 
       document.body.insertAdjacentHTML('beforeend', '<button>B</button>');
@@ -261,7 +261,7 @@ describe('treeWalker', () => {
       document.body.innerHTML = '<button>A</button>';
 
       const first = walkTree(document.body, 0);
-      registerUids(first.newUids);
+      registerUids(first.newUids, first.nextElementId);
       clearRegistry();
       const second = walkTree(document.body, first.nextElementId);
 
@@ -278,7 +278,7 @@ describe('treeWalker', () => {
       expect(result.newUids.get(btn!.uid)).toBe(document.getElementById('go'));
       expect(lookupElement(btn!.uid)).toBeNull();
 
-      registerUids(result.newUids);
+      registerUids(result.newUids, result.nextElementId);
       expect(lookupElement(btn!.uid)).toBe(document.getElementById('go'));
     });
 
@@ -286,7 +286,7 @@ describe('treeWalker', () => {
       document.body.innerHTML = '<button id="go">A</button>';
 
       const result = walkTree(document.body, 1);
-      registerUids(result.newUids);
+      registerUids(result.newUids, result.nextElementId);
       const btn = result.tree!.children.find((c) => c.tag === 'button');
       document.getElementById('go')!.remove();
 

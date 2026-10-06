@@ -117,9 +117,7 @@ export class SnapshotManager {
     // Execute bundled injected script
     const result = await this.executeInjectedScript(context, this.nextElementId, options);
 
-    if (typeof result?.nextElementId === 'number') {
-      this.nextElementId = result.nextElementId;
-    }
+    this.advanceElementId(result?.nextElementId);
 
     logDebug(
       `Snapshot executeScript result: hasResult=${!!result}, hasTree=${!!result?.tree}, truncated=${result?.truncated || false}`
@@ -181,9 +179,7 @@ export class SnapshotManager {
       query
     );
 
-    if (typeof result?.nextElementId === 'number') {
-      this.nextElementId = result.nextElementId;
-    }
+    this.advanceElementId(result?.nextElementId);
     if (result?.error) {
       throw new Error(result.error);
     }
@@ -213,6 +209,15 @@ export class SnapshotManager {
     uid: string
   ): Promise<Script.SharedReference> {
     return await this.resolver.resolveUidToElement(context, uid);
+  }
+
+  /**
+   * Overlapping calls can report back out of order
+   */
+  private advanceElementId(nextElementId: unknown): void {
+    if (typeof nextElementId === 'number') {
+      this.nextElementId = Math.max(this.nextElementId, nextElementId);
+    }
   }
 
   /**

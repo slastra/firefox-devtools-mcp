@@ -9,6 +9,8 @@
 interface UidRegistry {
   uidToElement: Map<string, WeakRef<Element>>;
   elementToUid: WeakMap<Element, string>;
+  /** Absent on registries created by an older bundle */
+  nextElementId?: number;
 }
 
 const REGISTRY_PROPERTY = '__uidRegistry';
@@ -18,7 +20,7 @@ function getRegistry(): UidRegistry {
 
   let registry = target[REGISTRY_PROPERTY];
   if (!registry) {
-    registry = { uidToElement: new Map(), elementToUid: new WeakMap() };
+    registry = { uidToElement: new Map(), elementToUid: new WeakMap(), nextElementId: 0 };
     target[REGISTRY_PROPERTY] = registry;
   }
 
@@ -33,15 +35,23 @@ export function getUid(el: Element): string | undefined {
 }
 
 /**
+ * The host's counter lags behind the page when tool calls overlap, so start past both
+ */
+export function firstFreeElementId(hostNextElementId: number): number {
+  return Math.max(hostNextElementId, getRegistry().nextElementId ?? 0);
+}
+
+/**
  * Remember the UIDs a tree walk assigned, so they can be resolved and reused later
  */
-export function registerUids(uids: Map<string, Element>): void {
+export function registerUids(uids: Map<string, Element>, nextElementId: number): void {
   const registry = getRegistry();
 
   for (const [uid, el] of uids) {
     registry.uidToElement.set(uid, new WeakRef(el));
     registry.elementToUid.set(el, uid);
   }
+  registry.nextElementId = Math.max(registry.nextElementId ?? 0, nextElementId);
 }
 
 /**
@@ -63,4 +73,5 @@ export function clearRegistry(): void {
   const registry = getRegistry();
   registry.uidToElement.clear();
   registry.elementToUid = new WeakMap();
+  registry.nextElementId = 0;
 }
