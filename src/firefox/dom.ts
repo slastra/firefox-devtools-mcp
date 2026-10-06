@@ -184,12 +184,13 @@ const TOGGLE_TARGET_SCRIPT = `
 }
 `;
 
-// Resample a data-URL PNG on a canvas; resolves to the base64 body, or null when it is already narrow.
+// Resample a base64 PNG on a canvas; resolves to the base64 body, or null when it is already narrow.
+// Decoded from a Blob rather than loaded from a data URL, which the page's network log would record.
 const SCALE_SCRIPT = `
-(src, maxWidth) => new Promise((done) => {
-  const img = new Image();
-  img.onload = () => {
-    if (img.width <= maxWidth) { done(null); return; }
+(base64, maxWidth) => {
+  const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+  return createImageBitmap(new Blob([bytes], { type: 'image/png' })).then((img) => {
+    if (img.width <= maxWidth) { img.close(); return null; }
     const scale = maxWidth / img.width;
     const c = document.createElement('canvas');
     c.width = maxWidth;
@@ -198,11 +199,10 @@ const SCALE_SCRIPT = `
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, c.width, c.height);
-    done(c.toDataURL('image/png').split(',')[1]);
-  };
-  img.onerror = () => done(null);
-  img.src = src;
-})
+    img.close();
+    return c.toDataURL('image/png').split(',')[1];
+  }, () => null);
+}
 `;
 
 // Arm a watch for what a person would notice after a click: content added,
@@ -996,7 +996,7 @@ export class DomInteractions {
 
   /**
    * Shrink a PNG to at most maxWidth pixels wide. There is no image library
-   * in the process, so the page does the resampling on a canvas: a data URL
+   * in the process, so the page does the resampling on a canvas: a Blob
    * never taints it, and the page's own origin is irrelevant. Falls back to
    * the original on any failure.
    */
@@ -1010,7 +1010,7 @@ export class DomInteractions {
     }
     try {
       const out = await this.bidi.callFunction<string | null>(context, SCALE_SCRIPT, [
-        { type: 'string', value: 'data:image/png;base64,' + base64Png },
+        { type: 'string', value: base64Png },
         { type: 'number', value: Math.floor(maxWidth) },
       ]);
       return out || base64Png;

@@ -197,5 +197,8 @@ describe('Toggles, click outcome, cursor, scaling', () => {
     const small = await firefox.scaleScreenshot(full, 600);
     expect(width(small)).toBe(600);
     expect(await firefox.scaleScreenshot(full, 100000)).toBe(full);
+    await new Promise((r) => setTimeout(r, 500));
+    const requests = await firefox.getNetworkRequests();
+    expect(requests.filter((req) => req.url.startsWith('data:image/png'))).toEqual([]);
   }, 20000);
 });
