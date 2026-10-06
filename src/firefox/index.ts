@@ -86,6 +86,8 @@ export class FirefoxClient {
 
     this.bidi = new BiDiFacade(driver);
 
+    await this.applyLaunchViewport();
+
     // Initialize snapshot manager first
     this.snapshot = new SnapshotManager(this.bidi);
 
@@ -144,6 +146,27 @@ export class FirefoxClient {
       () => this.core.getCurrentContextId(),
       (method, params, options) => this.getBidi().sendCommand(method, params, options)
     );
+  }
+
+  /**
+   * A visible window's launch size is only a request, which a tiling compositor overrides, so
+   * --viewport is enforced as a viewport override on the default user context, covering new tabs
+   */
+  private async applyLaunchViewport(): Promise<void> {
+    const { viewport, headless, connectExisting } = this.core.getOptions();
+    if (!viewport || headless || connectExisting) {
+      return;
+    }
+    try {
+      await this.getBidi().sendCommand('browsingContext.setViewport', {
+        userContexts: ['default'],
+        viewport,
+      });
+    } catch (error) {
+      logDebug(
+        `Viewport override failed (${error instanceof Error ? error.message : String(error)}); keeping the window size`
+      );
+    }
   }
 
   // ============================================================================
