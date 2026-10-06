@@ -12,6 +12,7 @@ import {
   jsonResponse,
   truncateHeaders,
   truncateText,
+  truncateUrl,
   previewExcerpt,
   truncationFooter,
   TOKEN_LIMITS,
@@ -395,7 +396,7 @@ export const handleListNetworkRequests = defineToolHandler(
       if (effectiveDetail === 'summary' || effectiveDetail === 'min') {
         responseData.requests = limitedRequests.map((req) => ({
           id: req.id,
-          url: req.url,
+          url: truncateUrl(req.url),
           method: req.method,
           status: req.status,
           statusText: req.statusText,
@@ -407,7 +408,7 @@ export const handleListNetworkRequests = defineToolHandler(
         // Full detail - apply header truncation to prevent token overflow
         responseData.requests = limitedRequests.map((req) => ({
           id: req.id,
-          url: req.url,
+          url: truncateUrl(req.url),
           method: req.method,
           status: req.status,
           statusText: req.statusText,
@@ -428,7 +429,7 @@ export const handleListNetworkRequests = defineToolHandler(
         const statusInfo = req.status
           ? `[${req.status}${req.statusText ? ' ' + req.statusText : ''}]`
           : '[pending]';
-        return `${req.id} | ${req.method} ${req.url} ${statusInfo}${req.isXHR ? ' (XHR)' : ''}`;
+        return `${req.id} | ${req.method} ${truncateUrl(req.url)} ${statusInfo}${req.isXHR ? ' (XHR)' : ''}`;
       });
 
       const header = `[network] ${requests.length} requests${hasMore ? ` (limit ${effectiveLimit})` : ''}\n`;
@@ -437,7 +438,7 @@ export const handleListNetworkRequests = defineToolHandler(
       // Compact JSON
       const minData = limitedRequests.map((req) => ({
         id: req.id,
-        url: req.url,
+        url: truncateUrl(req.url),
         method: req.method,
         status: req.status,
         statusText: req.statusText,
@@ -455,7 +456,7 @@ export const handleListNetworkRequests = defineToolHandler(
       // Full JSON including headers - apply truncation to prevent token overflow
       const fullData = limitedRequests.map((req) => ({
         id: req.id,
-        url: req.url,
+        url: truncateUrl(req.url),
         method: req.method,
         status: req.status,
         statusText: req.statusText,
@@ -577,6 +578,7 @@ export const handleGetNetworkRequest = defineToolHandler(
     const responseInline = renderBodyInline(responseBodyResult);
     const details: Record<string, unknown> = {
       ...fullDetails,
+      url: truncateUrl(request.url),
       requestHeaders: truncateHeaders(request.requestHeaders),
       responseHeaders: truncateHeaders(request.responseHeaders),
       responseBody: responseInline.body,

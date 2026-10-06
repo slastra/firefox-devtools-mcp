@@ -28,6 +28,9 @@ export const TOKEN_LIMITS = {
   /** Maximum total characters for all headers combined */
   MAX_HEADERS_TOTAL_CHARS: 5_000,
 
+  /** Maximum characters for a URL in inline network output (data: URLs run to megabytes) */
+  MAX_URL_CHARS: 500,
+
   /** Hard cap on snapshot lines (even if user requests more) */
   MAX_SNAPSHOT_LINES_CAP: 500,
 
@@ -49,6 +52,16 @@ export function truncateText(
   // Guard against tiny budgets: maxChars smaller than the suffix would make the
   // slice length negative and return nearly the whole string.
   return text.slice(0, Math.max(0, maxChars - suffix.length)) + suffix;
+}
+
+/**
+ * Shorten a URL for inline output, saying how long it was
+ */
+export function truncateUrl(url: string): string {
+  if (url.length <= TOKEN_LIMITS.MAX_URL_CHARS) {
+    return url;
+  }
+  return `${url.slice(0, TOKEN_LIMITS.MAX_URL_CHARS)}... [${url.length} chars]`;
 }
 
 /**

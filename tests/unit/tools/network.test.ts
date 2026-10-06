@@ -223,6 +223,28 @@ describe('Network Tools', () => {
       expect(raw).not.toContain('__truncated__');
     });
 
+    it('should shorten long URLs inline but save them whole', async () => {
+      const dataUrl = 'data:image/png;base64,' + 'A'.repeat(100_000);
+      REQUESTS.push({ ...REQUESTS[0], id: 'r3', url: dataUrl });
+      try {
+        const { handleListNetworkRequests } = await import('../../../src/tools/network.js');
+        for (const detail of ['summary', 'min', 'full'] as const) {
+          const result = await handleListNetworkRequests({ detail });
+          const text = (result.content[0] as { type: 'text'; text: string }).text;
+          expect(text.length).toBeLessThan(10_000);
+          expect(text).toContain('[100022 chars]');
+        }
+        const filePath = join(tempDir, 'network.json');
+        await handleListNetworkRequests({ saveTo: filePath });
+        expect(readFileSync(filePath, 'utf8')).toContain(dataUrl);
+      } finally {
+        REQUESTS.splice(
+          REQUESTS.findIndex((req) => req.id === 'r3'),
+          1
+        );
+      }
+    });
+
     it('should honor an explicit limit when saving to a file', async () => {
       const { handleListNetworkRequests } = await import('../../../src/tools/network.js');
       const filePath = join(tempDir, 'network.json');
