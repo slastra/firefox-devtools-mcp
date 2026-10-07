@@ -36,36 +36,45 @@ function cleanup() {
   isCleaningUp = false;
 }
 
+/**
+ * Descendants of this worker only: a machine-wide pgrep would also kill Firefox
+ * instances driven by other tools, such as a running MCP server.
+ */
+function browserDescendantsUnix(rootPid: number): number[] {
+  const children = new Map<number, number[]>();
+  const commands = new Map<number, string>();
+  const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf-8' });
+  for (const line of output.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!match) {
+      continue;
+    }
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    commands.set(pid, match[3] ?? '');
+    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  }
+  const found: number[] = [];
+  const queue = [...(children.get(rootPid) ?? [])];
+  while (queue.length > 0) {
+    const pid = queue.shift()!;
+    if (/firefox|geckodriver/.test(commands.get(pid) ?? '')) {
+      found.push(pid);
+    }
+    queue.push(...(children.get(pid) ?? []));
+  }
+  return found;
+}
+
 function cleanupUnix() {
   try {
-    // Find Firefox processes started with --marionette (test instances)
-    const firefoxPids = execSync('pgrep -f "firefox.*marionette" || true', {
-      encoding: 'utf-8',
-    })
-      .trim()
-      .split('\n')
-      .filter(Boolean);
-
-    // Kill children of each Firefox test process, then kill the parent
-    for (const pid of firefoxPids) {
+    for (const pid of browserDescendantsUnix(process.pid)) {
       try {
-        execSync(`pkill -9 -P ${pid} 2>/dev/null || true`, { stdio: 'ignore' });
-      } catch {
-        // Ignore errors - child processes might already be dead
-      }
-      try {
-        execSync(`kill -9 ${pid} 2>/dev/null || true`, { stdio: 'ignore' });
+        process.kill(pid, 'SIGKILL');
       } catch {
         // Ignore errors - process might already be dead
       }
     }
-
-    // Kill all geckodriver processes
-    execSync('pkill -9 -f geckodriver || true', {
-      stdio: 'ignore',
-    });
-
-    console.log('✅ Global cleanup: All test Firefox processes terminated');
   } catch {
     // Ignore errors - processes might already be dead
   }
