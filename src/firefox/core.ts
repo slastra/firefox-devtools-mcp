@@ -20,6 +20,7 @@ import type { FirefoxLaunchOptions } from './types.js';
 import { log, logDebug } from '../utils/logger.js';
 import { findFirefoxBinaryWindows } from './windows-binary.js';
 import { resolveProfilePath } from './profile.js';
+import { findProfileLockHolder, formatProfileLockError } from './profile-lock.js';
 import { instancesDir, logsDir } from '../utils/paths.js';
 
 // ---------------------------------------------------------------------------
@@ -371,6 +372,22 @@ export class FirefoxCore {
       this.geckodriverProcess = geckodriverProcessOf(service);
       await this.waitForExistingSession(service);
     } else {
+      // Resolve to a dedicated MCP subfolder to avoid exposing a real user profile.
+      // resolveProfilePath creates the directory on first use and warns when the
+      // provided path already looks like a real Firefox profile.
+      // The lock check runs before any env var is set: close() restores them only
+      // once a driver exists.
+      let resolvedProfilePath: string | undefined;
+      if (this.options.profilePath) {
+        const resolved = resolveProfilePath(this.options.profilePath);
+        resolvedProfilePath = resolved.path;
+        this.profileWarning = resolved.warning;
+        const holder = findProfileLockHolder(resolvedProfilePath);
+        if (holder) {
+          throw new Error(formatProfileLockError(resolvedProfilePath, holder));
+        }
+      }
+
       // Set up output file for capturing Firefox stdout/stderr
       if (this.options.logFile) {
         this.logFilePath = this.options.logFile;
@@ -431,12 +448,7 @@ export class FirefoxCore {
       if (this.options.args && this.options.args.length > 0) {
         firefoxOptions.addArguments(...this.options.args);
       }
-      if (this.options.profilePath) {
-        // Resolve to a dedicated MCP subfolder to avoid exposing a real user profile.
-        // resolveProfilePath creates the directory on first use and warns when the
-        // provided path already looks like a real Firefox profile.
-        const { path: resolvedProfilePath, warning } = resolveProfilePath(this.options.profilePath);
-        this.profileWarning = warning;
+      if (resolvedProfilePath) {
         // Use Firefox's native --profile argument for reliable profile loading
         // (Selenium's setProfile() copies to temp dir which can be unreliable)
         firefoxOptions.addArguments('--profile', resolvedProfilePath);
