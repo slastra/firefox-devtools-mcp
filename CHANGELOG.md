@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `--launch-idle-timeout` option (`LAUNCH_IDLE_TIMEOUT`) to close a Firefox the server launched after that many seconds without tool calls, so that other MCP clients sharing its profile can launch theirs. The next tool call launches Firefox again and says that the earlier tabs, UIDs and logs are gone. A client refused because the profile is in use is told how long the owner may keep it. Default 0 keeps the current behavior
 - `find_elements` tool that locates elements by visible text, accessible name, ARIA role, or CSS selector and returns their UIDs without a full snapshot. Hidden, `aria-hidden`, and visually-hidden elements are skipped by default, a text match is reported as the enclosing link or button, toggles report their checked state, form controls report their name attribute and match on it, and the UIDs work with the existing UID tools
 - `set_checked_by_uid` tool that puts a checkbox, radio, or switch into a state, clicking only when it differs and reading the state back. It accepts the control or a label for it, and clicks the label when the control is visually hidden behind one
 - A visible cursor overlay that glides to the target of each UID action and pulses on click, so a driven session can be followed on screen. `FIREFOX_MCP_CURSOR=0` turns it off

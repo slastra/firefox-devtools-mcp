@@ -134,6 +134,14 @@ export const cliOptions = {
       'other clients can connect to Firefox (default: 1800)',
     default: Number(process.env.IDLE_TIMEOUT ?? '1800'),
   },
+  launchIdleTimeout: {
+    type: 'number',
+    description:
+      'Seconds without tool calls after which a Firefox this server launched is closed, freeing ' +
+      'its profile for other clients; the next tool call launches it again. 0 keeps it open ' +
+      '(default: 0)',
+    default: Number(process.env.LAUNCH_IDLE_TIMEOUT ?? '0'),
+  },
   env: {
     type: 'array',
     description:

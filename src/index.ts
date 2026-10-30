@@ -56,6 +56,37 @@ export async function resetFirefox(): Promise<void> {
 }
 
 /**
+ * How long a session may sit without tool calls before Firefox is released, or null to keep it:
+ * a connect-existing session always releases (default 30 minutes), a Firefox this server launched
+ * only with --launch-idle-timeout, and never an Android one.
+ */
+export function idleReleaseMs(
+  options: FirefoxLaunchOptions,
+  cli: Pick<Args, 'idleTimeout' | 'launchIdleTimeout'>
+): number | null {
+  let seconds: number;
+  if (options.connectExisting === true) {
+    seconds = cli.idleTimeout > 0 ? cli.idleTimeout : 30 * 60;
+  } else if (!options.androidDevice && cli.launchIdleTimeout > 0) {
+    seconds = cli.launchIdleTimeout;
+  } else {
+    return null;
+  }
+  // setTimeout fires at once for delays above 2^31 - 1 ms.
+  return Math.min(seconds * 1000, 2 ** 31 - 1);
+}
+
+export function idleReleaseNote(ms: number): string {
+  const minutes = Math.round(ms / 60000);
+  const idle = minutes >= 1 ? `${minutes} min` : `${Math.round(ms / 1000)} s`;
+  return (
+    `[Firefox was closed after ${idle} without tool calls, so other sessions could use its ` +
+    'profile, and was launched again for this call: earlier tabs, UIDs, and console and network ' +
+    'logs are gone.]'
+  );
+}
+
+/**
  * Set options for the next Firefox launch
  * Used by restart_firefox tool to change configuration
  */
@@ -177,8 +208,28 @@ async function connectFirefox(): Promise<FirefoxDevTools> {
     if (firefox === instance) {
       firefox = null;
     }
-    throw error;
+    throw withIdleHint(error, args.launchIdleTimeout);
   }
+}
+
+/**
+ * A profile held by another client is usually held by a session like this one, which lets it go
+ * once idle; say how long that takes rather than only asking for the session to end.
+ */
+export function withIdleHint(error: unknown, launchIdleTimeout: number): unknown {
+  if (
+    !(error instanceof Error) ||
+    !(launchIdleTimeout > 0) ||
+    !error.message.includes('Only one Firefox can use a profile')
+  ) {
+    return error;
+  }
+  const minutes = Math.round(launchIdleTimeout / 60);
+  const idle = minutes >= 1 ? `${minutes} min` : `${launchIdleTimeout} s`;
+  return new Error(
+    `${error.message} A session started with the same --launch-idle-timeout closes its Firefox ` +
+      `after ${idle} without tool calls, so retrying after that may succeed.`
+  );
 }
 
 export async function run(
@@ -264,12 +315,11 @@ export async function run(
     };
   });
 
-  // setTimeout fires at once for delays above 2^31 - 1 ms.
-  const idleTimeoutDuration = Math.min(
-    (args.idleTimeout > 0 ? args.idleTimeout : 30 * 60) * 1000,
-    2 ** 31 - 1
-  );
+  const idleOptions = { idleTimeout: args.idleTimeout, launchIdleTimeout: args.launchIdleTimeout };
   let idleTimer: NodeJS.Timeout | undefined;
+  // Set when an idle Firefox this server launched was closed, so the next call can say that its
+  // tabs and UIDs are gone.
+  let releasedAfterMs: number | null = null;
   let disconnecting: Promise<void> | undefined;
   let activeCalls = 0;
   let shuttingDown = false;
@@ -290,6 +340,10 @@ export async function run(
     try {
       await disconnecting;
       const result = await handler(args);
+      if (releasedAfterMs !== null && firefox) {
+        result.content.unshift({ type: 'text', text: idleReleaseNote(releasedAfterMs) });
+        releasedAfterMs = null;
+      }
       if (pendingWarning) {
         // Return as isError so that agents acting as MCP clients (e.g. Claude)
         // surface the message to the user.
@@ -308,15 +362,21 @@ export async function run(
       throw error;
     } finally {
       activeCalls--;
-      if (!shuttingDown && activeCalls === 0 && firefox?.getOptions().connectExisting === true) {
+      const releaseMs = firefox ? idleReleaseMs(firefox.getOptions(), idleOptions) : null;
+      if (!shuttingDown && activeCalls === 0 && releaseMs !== null) {
+        const launched = firefox?.getOptions().connectExisting !== true;
         idleTimer = setTimeout(() => {
           idleTimer = undefined;
+          if (launched) {
+            log(`Closing Firefox after ${Math.round(releaseMs / 1000)} s without tool calls`);
+            releasedAfterMs = releaseMs;
+          }
           disconnecting = resetFirefox()
             .catch((error) => logError('Error disconnecting idle Firefox session', error))
             .finally(() => {
               disconnecting = undefined;
             });
-        }, idleTimeoutDuration);
+        }, releaseMs);
         idleTimer.unref();
       }
     }
