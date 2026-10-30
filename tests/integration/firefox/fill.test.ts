@@ -74,4 +74,41 @@ describe('fill_by_uid Integration Tests', () => {
 
     expect(await valueOf('r')).toBe('');
   }, 20000);
+
+  it('should refuse controls that hold no text or cannot change, leaving them as they were', async () => {
+    await firefox.navigate(
+      'data:text/html,<input id=c type=checkbox checked><input id=f type=file>' +
+        '<input id=d value=keep disabled><input id=ro value=keep readonly>'
+    );
+
+    await expect(firefox.fillByUid(await uidOf('c'), 'x')).rejects.toThrow(
+      /checkbox.*set_checked_by_uid/
+    );
+    await expect(firefox.fillByUid(await uidOf('f'), 'x')).rejects.toThrow(/upload_file_by_uid/);
+    await expect(firefox.fillByUid(await uidOf('d'), 'x')).rejects.toThrow(/is disabled/);
+    await expect(firefox.fillByUid(await uidOf('ro'), 'x')).rejects.toThrow(/is read-only/);
+
+    expect(await valueOf('c')).toBe('on');
+    expect(await valueOf('ro')).toBe('keep');
+  }, 20000);
+
+  it('should report what the field holds after the fill', async () => {
+    await firefox.navigate(
+      'data:text/html,<input id=m maxlength=3><input id=p type=password>' +
+        '<select id=s><option value=1>One</option><option value=2>Two</option></select>'
+    );
+
+    expect(await firefox.fillByUid(await uidOf('m'), 'abcdef')).toEqual({
+      value: 'abc',
+      secret: false,
+    });
+    expect(await firefox.fillByUid(await uidOf('p'), 'hunter2')).toEqual({
+      value: 'hunter2',
+      secret: true,
+    });
+    expect(await firefox.fillByUid(await uidOf('s'), 'Two')).toEqual({
+      value: 'Two',
+      secret: false,
+    });
+  }, 20000);
 });

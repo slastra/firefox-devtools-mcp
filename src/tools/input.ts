@@ -7,6 +7,7 @@ import { successResponse } from '../utils/response-helpers.js';
 import { handleUidError } from '../utils/uid-helpers.js';
 import { defineModule, defineToolHandler, type ToolDefinition } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
+import type { FillOutcome } from '../firefox/dom.js';
 
 // Tool definitions
 export const clickByUidTool = {
@@ -385,6 +386,23 @@ export const handleHoverByUid = defineToolHandler(async function handleHoverByUi
   }
 });
 
+// Masks, maxlength, typeahead and pages that reformat input can leave a field holding something
+// other than what was typed; say so instead of reporting a plain success.
+export function describeFill(typed: string, outcome: FillOutcome): string {
+  const { value, secret } = outcome;
+  if (value === null) {
+    return ' (the field is gone from the page now)';
+  }
+  if (value === typed || value.replace(/\s+/g, ' ').trim() === typed.replace(/\s+/g, ' ').trim()) {
+    return '';
+  }
+  if (secret) {
+    return ` (the field holds ${value.length} characters, not the ${typed.length} typed)`;
+  }
+  const shown = value.length > 200 ? value.substring(0, 197) + '...' : value;
+  return ` (the field now reads ${JSON.stringify(shown)}, not what was typed)`;
+}
+
 export const handleFillByUid = defineToolHandler(async function handleFillByUid(
   args: unknown
 ): Promise<McpToolResponse> {
@@ -402,8 +420,8 @@ export const handleFillByUid = defineToolHandler(async function handleFillByUid(
   const firefox = await getFirefox();
 
   try {
-    await firefox.fillByUid(uid, value);
-    return successResponse(`fill ${uid}`);
+    const outcome = await firefox.fillByUid(uid, value);
+    return successResponse(`fill ${uid}${describeFill(value, outcome)}`);
   } catch (error) {
     throw handleUidError(error as Error, uid);
   }
@@ -461,8 +479,15 @@ export const handleFillFormByUid = defineToolHandler(async function handleFillFo
   const firefox = await getFirefox();
 
   try {
-    await firefox.fillFormByUid(elements);
-    return successResponse(`filled ${elements.length} fields`);
+    const outcomes = await firefox.fillFormByUid(elements);
+    const notes = elements
+      .map((el, i) => {
+        const outcome = outcomes[i];
+        const note = outcome ? describeFill(el.value, outcome) : '';
+        return note ? `\n${el.uid}${note}` : '';
+      })
+      .join('');
+    return successResponse(`filled ${elements.length} fields${notes}`);
   } catch (error) {
     const errorMsg = (error as Error).message;
     if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {

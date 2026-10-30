@@ -14,6 +14,7 @@ import {
   DomInteractions,
   type CheckedOutcome,
   type ClickOutcome,
+  type FillOutcome,
   type ScrollOutcome,
   type TextWithHeadings,
 } from './dom.js';
@@ -217,7 +218,7 @@ export class FirefoxClient {
     return await this.getDom().hoverByUid(this.getContext(), uid);
   }
 
-  async fillByUid(uid: string, value: string): Promise<void> {
+  async fillByUid(uid: string, value: string): Promise<FillOutcome> {
     return await this.getDom().fillByUid(this.getContext(), uid, value);
   }
 
@@ -225,7 +226,7 @@ export class FirefoxClient {
     return await this.getDom().dragByUidToUid(this.getContext(), fromUid, toUid);
   }
 
-  async fillFormByUid(elements: Array<{ uid: string; value: string }>): Promise<void> {
+  async fillFormByUid(elements: Array<{ uid: string; value: string }>): Promise<FillOutcome[]> {
     return await this.getDom().fillFormByUid(this.getContext(), elements);
   }
 

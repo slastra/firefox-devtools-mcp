@@ -509,3 +509,24 @@ describe('Input Tools', () => {
     });
   });
 });
+
+describe('describeFill', () => {
+  it('stays quiet when the field holds what was typed, give or take whitespace', async () => {
+    const { describeFill } = await import('../../../src/tools/input.js');
+    expect(describeFill('hello', { value: 'hello', secret: false })).toBe('');
+    expect(describeFill('a  b', { value: 'a b', secret: false })).toBe('');
+  });
+
+  it('names a different value, never a password, and a field that went away', async () => {
+    const { describeFill } = await import('../../../src/tools/input.js');
+    expect(describeFill('abcdef', { value: 'abc', secret: false })).toBe(
+      ' (the field now reads "abc", not what was typed)'
+    );
+    expect(describeFill('hunter2', { value: 'hunt', secret: true })).toBe(
+      ' (the field holds 4 characters, not the 7 typed)'
+    );
+    expect(describeFill('x', { value: null, secret: false })).toBe(
+      ' (the field is gone from the page now)'
+    );
+  });
+});

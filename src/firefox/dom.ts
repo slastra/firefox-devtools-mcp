@@ -313,6 +313,39 @@ const SCROLL_SCRIPT = `
 })
 `;
 
+// Why fill cannot type into el, or null when it can.
+const FILL_REFUSAL_SCRIPT = `
+(el) => {
+  const tag = el.nodeName;
+  if (tag === 'INPUT') {
+    const type = (el.type || 'text').toLowerCase();
+    if (type === 'checkbox' || type === 'radio') return 'is a ' + type + ', which holds no text: use set_checked_by_uid';
+    if (type === 'file') return 'is a file input: use upload_file_by_uid';
+    if (['button', 'submit', 'reset', 'image', 'hidden'].includes(type)) return 'is a ' + type + ' input, which holds no text';
+  }
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (el.matches(':disabled')) return 'is disabled';
+    if (el.readOnly) return 'is read-only';
+  }
+  return null;
+}
+`;
+
+// What the field holds after a fill: a select's chosen option, an editable element's text.
+const FILL_READBACK_SCRIPT = `
+(el) => {
+  if (!el.isConnected) return { value: null, secret: false };
+  if (el.nodeName === 'SELECT') {
+    return { value: Array.from(el.selectedOptions).map((o) => o.label || o.text).join(', '), secret: false };
+  }
+  if (el.nodeName === 'INPUT' || el.nodeName === 'TEXTAREA') {
+    return { value: el.value, secret: el.type === 'password' };
+  }
+  if (el.isContentEditable) return { value: el.innerText.replace(/\\n$/, ''), secret: false };
+  return { value: null, secret: false };
+}
+`;
+
 // Is el what a pointer at (x, y) would hit? A label for el counts as el. When something else is
 // on top of the centre, four inset points are tried before giving up; the answer is a point that
 // reaches el, or a description of what covers it (the fixed, sticky or dialog container a person
@@ -407,6 +440,13 @@ export interface CheckedOutcome {
   after: boolean;
   /** Where the click landed: the control itself or the label in front of it */
   via: 'control' | 'label';
+}
+
+/** The value a filled field holds afterwards; null when it cannot be read. */
+export interface FillOutcome {
+  value: string | null;
+  /** A password field, whose value is never echoed */
+  secret: boolean;
 }
 
 export class DomInteractions {
@@ -807,8 +847,14 @@ export class DomInteractions {
     context: BrowsingContext.BrowsingContext,
     uid: string,
     value: string
-  ): Promise<void> {
+  ): Promise<FillOutcome> {
     const el = await this.resolveUid(context, uid);
+    // Typing into a control that holds no text, or one the page will not let
+    // change, would clear its value or do nothing while reporting success.
+    const refusal = await this.bidi.callFunction<string | null>(context, FILL_REFUSAL_SCRIPT, [el]);
+    if (refusal) {
+      throw new Error(`${uid} ${refusal}; nothing was typed.`);
+    }
     await this.cursor.moveTo(context, el);
     // Select the old content after focusing and delete it with a key press,
     // instead of assigning the value directly: a page that writes its own value
@@ -835,6 +881,12 @@ export class DomInteractions {
     const actions = hasContent ? comboKeyActions({ modifiers: [], key: Key.BACK_SPACE }) : [];
     actions.push(...textKeyActions(value));
     await this.sendKeyActions(context, actions);
+    try {
+      return await this.bidi.callFunction<FillOutcome>(context, FILL_READBACK_SCRIPT, [el]);
+    } catch {
+      // The page replaced the field while it was typed into
+      return { value: null, secret: false };
+    }
   }
 
   /**
@@ -877,10 +929,12 @@ export class DomInteractions {
   async fillFormByUid(
     context: BrowsingContext.BrowsingContext,
     elements: Array<{ uid: string; value: string }>
-  ): Promise<void> {
+  ): Promise<FillOutcome[]> {
+    const outcomes: FillOutcome[] = [];
     for (const { uid, value } of elements) {
-      await this.fillByUid(context, uid, value);
+      outcomes.push(await this.fillByUid(context, uid, value));
     }
+    return outcomes;
   }
 
   /**
