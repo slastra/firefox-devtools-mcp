@@ -9,6 +9,7 @@ import {
   getTextContent,
   getAriaAttributes,
   getComputedProperties,
+  getFormState,
 } from './attributeCollector.js';
 import { getUid } from './uidRegistry.js';
 
@@ -174,7 +175,8 @@ export function walkTree(
     const roleAttr = el.getAttribute('role');
     const nameAttr = getElementName(el);
     const textAttr = getTextContent(el);
-    const valueAttr = (htmlEl as any).value;
+    const formState = getFormState(el);
+    const valueAttr = formState.value;
     const hrefAttr = (htmlEl as any).href;
     const srcAttr = (htmlEl as any).src;
     const ariaAttr = getAriaAttributes(el);
@@ -187,6 +189,10 @@ export function walkTree(
       ...(roleAttr && { role: roleAttr }),
       ...(nameAttr && { name: nameAttr }),
       ...(valueAttr && { value: valueAttr }),
+      ...(formState.type && { type: formState.type }),
+      ...(formState.checked !== undefined && { checked: formState.checked }),
+      ...(formState.disabled && { disabled: true }),
+      ...(formState.readonly && !formState.disabled && { readonly: true }),
       ...(hrefAttr && { href: hrefAttr }),
       ...(srcAttr && { src: srcAttr }),
       ...(textAttr && { text: textAttr }),

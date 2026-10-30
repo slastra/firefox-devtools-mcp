@@ -225,6 +225,31 @@ describe('treeWalker', () => {
     }, 60000);
   });
 
+  describe('form controls', () => {
+    it('records label name, input type, checked, disabled, and masks passwords', () => {
+      document.body.innerHTML =
+        '<form>' +
+        '<input type="checkbox" id="c" checked /><label for="c">Remember me</label>' +
+        '<label>Password <input type="password" value="hunter2" /></label>' +
+        '<input type="text" value="Readonly" disabled />' +
+        '<select><option value="1">One</option><option value="2" selected>Two</option></select>' +
+        '</form>';
+
+      const nodes = flatten(walkTree(document.body, 1).tree!);
+      const box = nodes.find((n) => n.type === 'checkbox')!;
+      const pw = nodes.find((n) => n.type === 'password')!;
+      const text = nodes.find((n) => n.tag === 'input' && n.disabled)!;
+      const select = nodes.find((n) => n.tag === 'select')!;
+
+      expect(box).toMatchObject({ name: 'Remember me', checked: true });
+      expect(box.value).toBeUndefined();
+      expect(pw).toMatchObject({ name: 'Password', value: '*******' });
+      expect(text.type).toBeUndefined();
+      expect(text.computed?.focusable).toBe(false);
+      expect(select.value).toBe('Two');
+    });
+  });
+
   describe('uid stability', () => {
     it('reuses uids assigned by a previous walk', () => {
       document.body.innerHTML = '<button>A</button><button>B</button>';
@@ -351,3 +376,7 @@ describe('treeWalker', () => {
     });
   });
 });
+
+function flatten(node: SnapshotNode): SnapshotNode[] {
+  return [node, ...node.children.flatMap(flatten)];
+}

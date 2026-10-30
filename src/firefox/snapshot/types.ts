@@ -42,6 +42,12 @@ export interface SnapshotNode {
   role?: string;
   name?: string;
   value?: string;
+  /** Input type, when it is not plain text */
+  type?: string;
+  /** Present for checkbox and radio inputs */
+  checked?: boolean;
+  disabled?: boolean;
+  readonly?: boolean;
   href?: string;
   src?: string;
   text?: string;
@@ -98,10 +104,14 @@ export interface FindMatch {
   name?: string;
   /** The name attribute of a form control */
   field?: string;
+  /** Input type, when it is not plain text */
+  type?: string;
   href?: string;
   value?: string;
   /** Present for checkbox, radio, and switch roles, and for a label whose control is one */
   checked?: boolean;
+  disabled?: boolean;
+  readonly?: boolean;
   visible: boolean;
   inViewport: boolean;
 }

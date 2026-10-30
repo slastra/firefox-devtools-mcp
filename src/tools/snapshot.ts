@@ -395,6 +395,9 @@ export const handleFindElements = defineToolHandler(async function handleFindEle
     if (m.name) {
       line += ` "${m.name}"`;
     }
+    if (m.type && m.type !== m.role) {
+      line += ` type=${m.type}`;
+    }
     if (m.field) {
       line += ` field=${m.field}`;
     }
@@ -406,6 +409,11 @@ export const handleFindElements = defineToolHandler(async function handleFindEle
     }
     if (m.checked !== undefined) {
       line += m.checked ? ' [checked]' : ' [unchecked]';
+    }
+    if (m.disabled) {
+      line += ' [disabled]';
+    } else if (m.readonly) {
+      line += ' [readonly]';
     }
     if (!m.visible) {
       line += ' [hidden]';

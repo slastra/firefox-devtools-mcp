@@ -12,21 +12,37 @@ const MAX_TEXT_LENGTH = 100;
 
 /**
  * Get element name/label
- * Checks aria-label, associated label, placeholder, title, alt
+ * Checks aria-labelledby, aria-label, associated labels, placeholder, title, alt
  */
 export function getElementName(el: Element): string | undefined {
+  const labelledBy = el.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const text = labelledBy
+      .split(/\s+/)
+      .map((id) => (id ? (root.getElementById?.(id) ?? document.getElementById(id)) : null))
+      .map((ref) => (ref ? normalize(ref.textContent || '') : ''))
+      .filter((part) => part)
+      .join(' ');
+    if (text) {
+      return text.substring(0, MAX_TEXT_LENGTH);
+    }
+  }
+
   // aria-label
   if (el.hasAttribute('aria-label')) {
     return el.getAttribute('aria-label') || undefined;
   }
 
-  // label for input
-  const htmlEl = el as HTMLElement;
-  const elId = htmlEl.id;
-  if (elId) {
-    const label = document.querySelector(`label[for="${elId}"]`);
-    if (label?.textContent) {
-      return label.textContent.trim();
+  // Labels by for= or by wrapping the control
+  const labels = (el as HTMLInputElement).labels;
+  if (labels && labels.length > 0) {
+    const text = Array.from(labels)
+      .map(labelText)
+      .filter((part) => part)
+      .join(' ');
+    if (text) {
+      return text.substring(0, MAX_TEXT_LENGTH);
     }
   }
 
@@ -54,6 +70,32 @@ export function getElementName(el: Element): string | undefined {
   return undefined;
 }
 
+// A label's own words: a label that wraps its control would otherwise also read out the control's
+// content, such as every option of a select.
+function labelText(label: HTMLLabelElement): string {
+  let text = '';
+  const collect = (node: Node): void => {
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes[i];
+      if (child?.nodeType === Node.TEXT_NODE) {
+        text += child.textContent || '';
+      } else if (child instanceof Element) {
+        if (child.matches('input, select, textarea')) {
+          text += ' ';
+        } else {
+          collect(child);
+        }
+      }
+    }
+  };
+  collect(label);
+  return normalize(text);
+}
+
+function normalize(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Get direct text content (not from deep children)
  */
@@ -70,6 +112,63 @@ export function getTextContent(el: Element): string | undefined {
     return undefined;
   }
   return trimmed.substring(0, MAX_TEXT_LENGTH);
+}
+
+export interface FormState {
+  value?: string | undefined;
+  type?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  readonly?: boolean;
+}
+
+/**
+ * Get the state of a form control: its value as the page shows it, its input type when that is
+ * not plain text, checked for checkboxes and radios, and disabled
+ */
+export function getFormState(el: Element): FormState {
+  if (el instanceof HTMLInputElement) {
+    const type = (el.type || 'text').toLowerCase();
+    const toggle = type === 'checkbox' || type === 'radio';
+    let value: string | undefined = el.value || undefined;
+    if (type === 'password' && value) {
+      // The model has no use for a typed password, and the page owner did not mean to share it.
+      value = '*'.repeat(Math.min(value.length, 8));
+    } else if (toggle && !el.hasAttribute('value')) {
+      // An unset value reads "on", which says nothing.
+      value = undefined;
+    }
+    return {
+      value,
+      ...(type !== 'text' && { type }),
+      ...(toggle && { checked: el.checked }),
+      disabled: isDisabled(el),
+      readonly: el.readOnly,
+    };
+  }
+  if (el instanceof HTMLSelectElement) {
+    const selected = Array.from(el.selectedOptions)
+      .map((option) => normalize(option.label || option.text))
+      .join(', ');
+    return { value: selected || undefined, disabled: isDisabled(el) };
+  }
+  if (el instanceof HTMLTextAreaElement) {
+    return { value: el.value || undefined, disabled: isDisabled(el), readonly: el.readOnly };
+  }
+  if (el instanceof HTMLButtonElement) {
+    return { value: el.value || undefined, disabled: isDisabled(el) };
+  }
+  const value = (el as HTMLElement & { value?: unknown }).value;
+  return { value: typeof value === 'string' && value ? value : undefined };
+}
+
+// Disabled directly or through a disabled fieldset.
+export function isDisabled(el: Element): boolean {
+  try {
+    return el.matches(':disabled');
+  } catch {
+    return (el as HTMLInputElement).disabled === true;
+  }
 }
 
 /**

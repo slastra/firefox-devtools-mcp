@@ -13,7 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A visible cursor overlay that glides to the target of each UID action and pulses on click, so a driven session can be followed on screen. `FIREFOX_MCP_CURSOR=0` turns it off
 - `maxWidth` on `screenshot_page` and `screenshot_by_uid` scales the capture down before it is returned
 - `find_elements` reports a label's checked state and field when it fronts a hidden checkbox or radio, names icon-only controls from the SVG title, aria-label, or sprite id, and treats an element clipped by an overflow-hidden ancestor as hidden (offscreen when the ancestor scrolls)
-
 - `scroll` tool: smooth scroll by pixels, to the top or bottom, or to centre a uid; with a uid inside a scrollable panel the panel scrolls; reports where it ended and whether an edge was reached
 - `get_page_text` takes `selector` or `uid` to read one element's text instead of the whole page
 - `get_page_text` takes `query` to return only the parts of a long text that match a question: the text is cut into numbered chunks along its headings and ranked by keyword relevance (BM25), and each chunk comes with its section titles. `chunks` reads chunks by number (`"12-14"`) to read around a match or page through a long text, and a query that matches nothing lists the sections instead
@@ -36,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Snapshots no longer drop content nested more than ten elements deep in the DOM: the depth limit counts levels of the snapshot (now 32), not wrapper elements, which left most of an ordinary news or app page out. The node limit is raised from 1000 to 5000
 - A `take_snapshot` diff over a truncated snapshot says that it compared only the start of the page instead of reporting that nothing changed
 - Tool calls made in parallel before Firefox was running each launched it: the second launch was refused ("Maximum number of active sessions") and the first failed while cleaning up. Concurrent calls now wait on one launch
+- Form controls are named by their labels: a wrapping `<label>`, a `for=` label, or `aria-labelledby`, where only `label[for=id]` was read and a checkbox was found as "on". Snapshots and `find_elements` show the input type, checked, disabled and read-only state of form controls, and the selected option of a select. A password value is masked
 
 ## [0.10.7] - 2026-10-28
 

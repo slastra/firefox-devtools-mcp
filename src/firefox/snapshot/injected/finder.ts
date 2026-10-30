@@ -5,7 +5,7 @@
  * UID registry, so a match can be acted on with the UID tools without a full tree walk.
  */
 
-import { getElementName } from './attributeCollector.js';
+import { getElementName, getFormState } from './attributeCollector.js';
 import { isVisible } from './elementCollector.js';
 import { HARNESS_CURSOR_ID } from './treeWalker.js';
 import { firstFreeElementId, getUid, registerUids } from './uidRegistry.js';
@@ -107,7 +107,15 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
   const innermost = needle
     ? unique(
         matched
-          .filter((el) => !matched.some((o) => o !== el && el.contains(o)))
+          .filter(
+            (el) =>
+              !matched.some(
+                (o) =>
+                  o !== el &&
+                  el.contains(o) &&
+                  !(el instanceof HTMLLabelElement && el.control === o)
+              )
+          )
           .map((el) =>
             el.matches(INTERACTIVE_SELECTOR) ? el : (el.closest(INTERACTIVE_SELECTOR) ?? el)
           )
@@ -115,9 +123,17 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
     : matched;
 
   const visibleOnly = query.visibleOnly !== false;
-  const withVisibility = innermost
+  const shown = innermost
     .map((el) => ({ el, ...visibility(el) }))
     .filter((m) => !visibleOnly || m.visible);
+  // A label next to its control matches the same text; the control is the one to act on. A label
+  // in front of a hidden control stays, as the control is gone from the list.
+  const withVisibility = shown.filter(
+    ({ el }) =>
+      !(el instanceof HTMLLabelElement) ||
+      !el.control ||
+      !shown.some((m) => m.el === el.control && m.visible)
+  );
 
   const limit = Math.min(Math.max(1, query.limit ?? DEFAULT_LIMIT), MAX_LIMIT);
   const selected = withVisibility.slice(0, limit);
@@ -182,6 +198,10 @@ function matchesText(el: Element, needle: string, exact: boolean): boolean {
 function elementText(el: Element): string | undefined {
   const htmlEl = el as HTMLElement;
   if (htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement) {
+    // The value of a checkbox or radio is what it submits, not what it says.
+    if (htmlEl.type === 'checkbox' || htmlEl.type === 'radio' || htmlEl.type === 'password') {
+      return undefined;
+    }
     return htmlEl.value || undefined;
   }
   const raw = typeof htmlEl.innerText === 'string' ? htmlEl.innerText : el.textContent;
@@ -308,9 +328,12 @@ function describe(el: Element, uid: string, visible: boolean, inViewport: boolea
   const role = roleOf(el);
   const name = getElementName(el) ?? elementText(el) ?? iconName(el);
   const href = el instanceof HTMLAnchorElement ? el.href : undefined;
+  const form = getFormState(el);
   const value =
-    htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement
-      ? htmlEl.value
+    htmlEl instanceof HTMLInputElement ||
+    htmlEl instanceof HTMLTextAreaElement ||
+    htmlEl instanceof HTMLSelectElement
+      ? form.value
       : undefined;
   // A styled label in front of a hidden checkbox is what the page shows and what a click lands
   // on, so it reports the control's state as its own.
@@ -324,9 +347,12 @@ function describe(el: Element, uid: string, visible: boolean, inViewport: boolea
     ...(role && { role }),
     ...(name && { name: truncate(name) }),
     ...(field && { field }),
+    ...(form.type && { type: form.type }),
     ...(href && { href }),
     ...(value && { value: truncate(value) }),
     ...(checked !== undefined && { checked }),
+    ...(form.disabled && { disabled: true }),
+    ...(form.readonly && !form.disabled && { readonly: true }),
     visible,
     inViewport,
   };

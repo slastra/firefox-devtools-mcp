@@ -60,9 +60,25 @@ export function formatSnapshotTree(
     attrs.push(`tag=${node.tag}`);
   }
 
+  if (node.type) {
+    attrs.push(`type=${node.type}`);
+  }
+
   // Value
   if (node.value) {
     attrs.push(`value="${truncate(node.value, maxAttrLength)}"`);
+  }
+
+  // Form control state: what a model needs before it clicks or fills, so not behind
+  // includeAttributes
+  if (node.checked !== undefined) {
+    attrs.push(node.checked ? 'checked' : 'unchecked');
+  }
+  if (node.disabled) {
+    attrs.push('disabled');
+  }
+  if (node.readonly) {
+    attrs.push('readonly');
   }
 
   // Href
@@ -83,7 +99,7 @@ export function formatSnapshotTree(
   // ARIA attributes (controlled by includeAttributes option)
   if (includeAttributes && node.aria) {
     // Boolean states
-    if (node.aria.disabled) {
+    if (node.aria.disabled && !node.disabled) {
       attrs.push('disabled');
     }
     if (node.aria.hidden) {
@@ -97,7 +113,7 @@ export function formatSnapshotTree(
     }
 
     // Mixed states
-    if (node.aria.checked !== undefined) {
+    if (node.aria.checked !== undefined && node.checked === undefined) {
       if (node.aria.checked === 'mixed') {
         attrs.push('checked="mixed"');
       } else {

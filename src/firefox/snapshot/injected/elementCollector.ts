@@ -162,6 +162,10 @@ export function isRelevant(el: Element): boolean {
 export function isFocusable(el: Element): boolean {
   const htmlEl = el as HTMLElement;
 
+  if ((htmlEl as HTMLInputElement).disabled === true) {
+    return false;
+  }
+
   // Has tabindex >= 0
   if (htmlEl.tabIndex >= 0) {
     return true;

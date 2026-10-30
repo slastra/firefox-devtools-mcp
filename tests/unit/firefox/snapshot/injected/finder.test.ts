@@ -197,6 +197,51 @@ describe('snapshot.injected - findElements', () => {
       expect(plain.matches[0].checked).toBeUndefined();
     });
 
+    it('names form controls by their labels, wrapping or for=, and aria-labelledby', () => {
+      document.body.innerHTML =
+        '<label>Text input <input name="t" /></label>' +
+        '<label>Dropdown <select name="s"><option>One</option><option>Two</option></select></label>' +
+        '<input type="checkbox" id="c" name="c" /><label for="c">Remember me</label>' +
+        '<span id="h">Billing</span><span id="z">ZIP</span><input aria-labelledby="h z" />';
+
+      const text = findElements(1, { text: 'text input' });
+      const select = findElements(text.nextElementId, { role: 'combobox' });
+      const box = findElements(select.nextElementId, { text: 'remember me' });
+      const zip = findElements(box.nextElementId, { text: 'billing zip' });
+
+      expect(text.matches).toHaveLength(1);
+      expect(text.matches[0]).toMatchObject({ tag: 'input', name: 'Text input' });
+      expect(select.matches[0]).toMatchObject({ name: 'Dropdown', value: 'One' });
+      // The control matched, so the label beside it is left out.
+      expect(box.matches).toHaveLength(1);
+      expect(box.matches[0]).toMatchObject({
+        tag: 'input',
+        name: 'Remember me',
+        type: 'checkbox',
+        checked: false,
+      });
+      expect(zip.matches[0].tag).toBe('input');
+    });
+
+    it('does not name a checkbox by its "on" value and never echoes a password', () => {
+      document.body.innerHTML =
+        '<input type="checkbox" name="agree" />' +
+        '<input type="password" name="pw" value="hunter2" />' +
+        '<fieldset disabled><button>Pay</button></fieldset>';
+
+      const box = findElements(1, { role: 'checkbox' });
+      const pw = findElements(box.nextElementId, { selector: '[name=pw]' });
+      const onText = findElements(pw.nextElementId, { text: 'on', exact: true });
+      const hunter = findElements(onText.nextElementId, { text: 'hunter2' });
+      const pay = findElements(hunter.nextElementId, { text: 'pay' });
+
+      expect(box.matches[0].name).toBeUndefined();
+      expect(onText.matches).toHaveLength(0);
+      expect(hunter.matches).toHaveLength(0);
+      expect(pw.matches[0]).toMatchObject({ type: 'password', value: '*******' });
+      expect(pay.matches[0].disabled).toBe(true);
+    });
+
     it('names icon-only controls from the svg title, aria-label, or sprite id', () => {
       document.body.innerHTML =
         '<span class="act"><svg><use href="#icon-edit"></use></svg></span>' +
