@@ -242,6 +242,31 @@ describe('snapshot.injected - findElements', () => {
       expect(pay.matches[0].disabled).toBe(true);
     });
 
+    it('looks inside open shadow roots, by text and by selector', () => {
+      document.body.innerHTML =
+        '<p>Before</p><x-card></x-card><div aria-hidden="true"><x-card></x-card></div>';
+      for (const host of Array.from(document.querySelectorAll('x-card'))) {
+        host.attachShadow({ mode: 'open' }).innerHTML =
+          '<label>Shadow name <input name="sn" /></label><button>Shadow go</button>';
+      }
+
+      const byText = findElements(1, { text: 'shadow' });
+      const bySelector = findElements(byText.nextElementId, { selector: 'button' });
+      const hidden = findElements(bySelector.nextElementId, {
+        selector: 'button',
+        visibleOnly: false,
+      });
+
+      expect(byText.matches.map((m) => [m.tag, m.name])).toEqual([
+        ['input', 'Shadow name'],
+        ['button', 'Shadow go'],
+      ]);
+      expect(bySelector.matches).toHaveLength(1);
+      // The second card sits under aria-hidden, which reaches into its shadow tree.
+      expect(hidden.matches.map((m) => m.visible)).toEqual([true, false]);
+      expect(resolveUid(byText.matches[1].uid)?.textContent).toBe('Shadow go');
+    });
+
     it('names icon-only controls from the svg title, aria-label, or sprite id', () => {
       document.body.innerHTML =
         '<span class="act"><svg><use href="#icon-edit"></use></svg></span>' +

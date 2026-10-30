@@ -436,7 +436,7 @@ export class DomInteractions {
     try {
       const [url, attached] = await this.bidi.callFunction<[string, boolean]>(
         context,
-        '(el) => [location.href, document.contains(el)]',
+        '(el) => [location.href, el.isConnected]',
         [el]
       );
       return { url, attached, changed, opened: [] };

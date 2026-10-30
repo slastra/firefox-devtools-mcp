@@ -33,8 +33,42 @@ const CONTAINER_TAGS = ['div', 'span', 'p', 'li', 'ul', 'ol'];
 const MAX_DIRECT_TEXT_CONTENT = 500;
 
 /**
+ * The parent in the composed tree: the shadow host for the top of a shadow tree
+ */
+export function composedParent(el: Element): Element | null {
+  if (el.parentElement) {
+    return el.parentElement;
+  }
+  const parent = el.parentNode;
+  return parent?.nodeType === Node.DOCUMENT_FRAGMENT_NODE
+    ? ((parent as ShadowRoot).host ?? null)
+    : null;
+}
+
+/**
+ * Whether ancestor contains el, looking through shadow roots
+ */
+export function composedContains(ancestor: Element, el: Element): boolean {
+  for (let current: Element | null = el; current; current = composedParent(current)) {
+    if (current === ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The children to walk: an open shadow root's first, as that is what the host renders, then the
+ * light DOM ones
+ */
+export function composedChildren(el: Element): Element[] {
+  const children = Array.from(el.children);
+  return el.shadowRoot ? Array.from(el.shadowRoot.children).concat(children) : children;
+}
+
+/**
  * Check if element is visible
- * Checks current element and all ancestors up to documentElement
+ * Checks current element and all ancestors up to documentElement, through shadow hosts
  */
 export function isVisible(el: Element): boolean {
   if (el?.nodeType !== Node.ELEMENT_NODE) {
@@ -59,7 +93,7 @@ export function isVisible(el: Element): boolean {
     } catch {
       return false;
     }
-    current = current.parentElement;
+    current = composedParent(current);
   }
 
   return true;
@@ -83,8 +117,9 @@ function getDirectTextContent(el: Element): string {
  * Check if element has interactive descendants
  */
 function hasInteractiveDescendant(el: Element): boolean {
-  for (let i = 0; i < el.children.length; i++) {
-    const child = el.children[i];
+  const children = composedChildren(el);
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
     if (child) {
       const tag = child.tagName.toLowerCase();
       if (INTERACTIVE_TAGS.indexOf(tag) !== -1 || child.hasAttribute('role')) {

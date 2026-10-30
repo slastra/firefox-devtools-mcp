@@ -250,6 +250,29 @@ describe('treeWalker', () => {
     });
   });
 
+  describe('shadow roots', () => {
+    it('walks an open shadow root before the light children', () => {
+      document.body.innerHTML = '<x-card><span id="light">Light text</span></x-card>';
+      const host = document.querySelector('x-card')!;
+      host.attachShadow({ mode: 'open' }).innerHTML = '<button>Inside</button><slot></slot>';
+
+      const nodes = flatten(walkTree(document.body, 1).tree!);
+      const names = nodes.map((n) => n.name ?? n.text).filter(Boolean);
+
+      expect(names).toEqual(['Inside', 'Light text']);
+    });
+
+    it('hides a shadow element whose host is hidden', () => {
+      document.body.innerHTML = '<div style="display:none"><x-card></x-card></div>';
+      document.querySelector('x-card')!.attachShadow({ mode: 'open' }).innerHTML =
+        '<button>Inside</button>';
+
+      const nodes = flatten(walkTree(document.body, 1).tree!);
+
+      expect(nodes.some((n) => n.tag === 'button')).toBe(false);
+    });
+  });
+
   describe('uid stability', () => {
     it('reuses uids assigned by a previous walk', () => {
       document.body.innerHTML = '<button>A</button><button>B</button>';

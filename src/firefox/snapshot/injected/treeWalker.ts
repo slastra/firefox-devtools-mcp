@@ -3,7 +3,7 @@
  */
 
 import type { SnapshotNode } from '../types.js';
-import { isRelevant, isVisible } from './elementCollector.js';
+import { composedChildren, isRelevant, isVisible } from './elementCollector.js';
 import {
   getElementName,
   getTextContent,
@@ -130,14 +130,15 @@ export function walkTree(
         // Cross-origin error - will be handled when creating node
       }
     } else {
-      // Walk regular children
-      for (let i = 0; i < el.children.length; i++) {
+      // Walk regular children, and those of an open shadow root
+      const children = composedChildren(el);
+      for (let i = 0; i < children.length; i++) {
         if (nodeCount >= MAX_NODES) {
           truncated = true;
           break;
         }
 
-        const child = el.children[i];
+        const child = children[i];
         if (!child) {
           continue;
         }

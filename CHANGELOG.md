@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `take_snapshot` diff over a truncated snapshot says that it compared only the start of the page instead of reporting that nothing changed
 - Tool calls made in parallel before Firefox was running each launched it: the second launch was refused ("Maximum number of active sessions") and the first failed while cleaning up. Concurrent calls now wait on one launch
 - Form controls are named by their labels: a wrapping `<label>`, a `for=` label, or `aria-labelledby`, where only `label[for=id]` was read and a checkbox was found as "on". Snapshots and `find_elements` show the input type, checked, disabled and read-only state of form controls, and the selected option of a select. A password value is masked
+- Elements inside open shadow roots (web components) were missing from snapshots and `find_elements`. Both now walk open shadow roots, and a hidden or `aria-hidden` host hides its shadow content. `click_by_uid` no longer says such an element left the document
 
 ## [0.10.7] - 2026-10-28
 

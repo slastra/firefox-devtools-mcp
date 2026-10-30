@@ -6,7 +6,7 @@
  */
 
 import { getElementName, getFormState } from './attributeCollector.js';
-import { isVisible } from './elementCollector.js';
+import { composedContains, composedParent, isVisible } from './elementCollector.js';
 import { HARNESS_CURSOR_ID } from './treeWalker.js';
 import { firstFreeElementId, getUid, registerUids } from './uidRegistry.js';
 import type { FindMatch, FindQuery, FindResult } from '../types.js';
@@ -75,7 +75,7 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
 
   let candidates: Element[];
   try {
-    candidates = Array.from(document.querySelectorAll(selector || '*'));
+    candidates = queryDeep(document, selector || '*');
   } catch {
     return empty(`Invalid selector syntax: "${selector}"`);
   }
@@ -112,7 +112,7 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
               !matched.some(
                 (o) =>
                   o !== el &&
-                  el.contains(o) &&
+                  composedContains(el, o) &&
                   !(el instanceof HTMLLabelElement && el.control === o)
               )
           )
@@ -151,6 +151,22 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
   registerUids(newUids, elementId);
 
   return { matches, total: withVisibility.length, nextElementId: elementId };
+}
+
+// querySelectorAll that also looks inside open shadow roots, in document order with each shadow
+// tree's matches right after its host.
+function queryDeep(root: Document | ShadowRoot, selector: string): Element[] {
+  const matches = new Set(root.querySelectorAll(selector));
+  const out: Element[] = [];
+  root.querySelectorAll('*').forEach((el) => {
+    if (matches.has(el)) {
+      out.push(el);
+    }
+    if (el.shadowRoot) {
+      out.push(...queryDeep(el.shadowRoot, selector));
+    }
+  });
+  return out;
 }
 
 function roleOf(el: Element): string | undefined {
@@ -234,7 +250,7 @@ function visibility(el: Element): { visible: boolean; inViewport: boolean } {
 // element is reachable, so it stays visible but is not in the viewport.
 function clippedBy(el: Element, rect: DOMRect): 'hidden' | 'scroll' | null {
   let clip: 'hidden' | 'scroll' | null = null;
-  let current = el.parentElement;
+  let current = composedParent(el);
   while (current && current !== document.documentElement && current !== document.body) {
     let overflow: string;
     try {
@@ -259,7 +275,7 @@ function clippedBy(el: Element, rect: DOMRect): 'hidden' | 'scroll' | null {
         clip = 'scroll';
       }
     }
-    current = current.parentElement;
+    current = composedParent(current);
   }
   return clip;
 }
@@ -309,7 +325,12 @@ export function iconName(el: Element): string | undefined {
 }
 
 function isAriaHidden(el: Element): boolean {
-  return el.closest('[aria-hidden="true"]') !== null;
+  for (let current: Element | null = el; current; current = composedParent(current)) {
+    if (current.getAttribute('aria-hidden') === 'true') {
+      return true;
+    }
+  }
+  return false;
 }
 
 function checkedState(el: Element, role: string | undefined): boolean | undefined {
