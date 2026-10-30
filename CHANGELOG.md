@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Form controls are named by their labels: a wrapping `<label>`, a `for=` label, or `aria-labelledby`, where only `label[for=id]` was read and a checkbox was found as "on". Snapshots and `find_elements` show the input type, checked, disabled and read-only state of form controls, and the selected option of a select. A password value is masked
 - Elements inside open shadow roots (web components) were missing from snapshots and `find_elements`. Both now walk open shadow roots, and a hidden or `aria-hidden` host hides its shadow content. `click_by_uid` no longer says such an element left the document
 - `fill_by_uid` and `fill_form_by_uid` refuse a checkbox, radio, file or button input and a disabled or read-only control instead of reporting success (a checkbox lost its value, a read-only field its text). When a field holds something other than what was typed afterwards, the result says what it reads; a password is never echoed
+- The landing report of `navigate_page` and `new_page` no longer calls every page with a visible password field a sign-in form; a long form with one in it (a sign-up, settings) is left out
 
 ## [0.10.7] - 2026-10-28
 

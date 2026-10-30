@@ -42,4 +42,13 @@ describe('Landing report', () => {
     await firefox.navigate(fixtureUrl('toggles.html'));
     expect(await firefox.landing()).toMatchObject({ signin: false, settledMs: 0 });
   }, 15000);
+
+  it('does not call a long form with a password field in it a sign-in form', async () => {
+    await firefox.navigate(
+      'data:text/html,<form>' +
+        ['text', 'password', 'email', 'tel', 'date'].map((t) => `<input type=${t}>`).join('') +
+        '<textarea></textarea></form>'
+    );
+    expect(await firefox.landing()).toMatchObject({ signin: false });
+  }, 15000);
 });

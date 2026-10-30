@@ -101,9 +101,16 @@ const LANDING_SCRIPT = `
   } else if (has('#px-captcha')) {
     challenge = 'PerimeterX captcha';
   }
-  const signin = [...document.querySelectorAll('input[type="password"]')].some(
-    (i) => i.getClientRects().length > 0 && getComputedStyle(i).visibility !== 'hidden'
-  );
+  const rendered = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  // A sign-in form asks for little besides the password; a long form with one in it is something
+  // else (a sign-up, settings, a demo of every input type).
+  const signin = [...document.querySelectorAll('input[type="password"]')].some((i) => {
+    if (!rendered(i)) return false;
+    const fields = [...(i.form || document).querySelectorAll('input, select, textarea')].filter(
+      (f) => !/^(hidden|submit|button|reset|image|checkbox|radio)$/i.test(f.type) && rendered(f)
+    );
+    return fields.length <= 4;
+  });
   const text = document.body ? document.body.innerText : '';
   return { url: location.href, title: document.title, status, readyState: document.readyState,
     textLength: text.length, challenge, signin };
