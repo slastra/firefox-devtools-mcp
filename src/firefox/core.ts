@@ -3,6 +3,7 @@
  */
 
 import { Builder, Browser, Capabilities, WebDriver } from 'selenium-webdriver';
+import { UserPromptHandler } from 'selenium-webdriver/lib/capabilities.js';
 import firefox from 'selenium-webdriver/firefox.js';
 import {
   mkdirSync,
@@ -21,7 +22,7 @@ import { log, logDebug } from '../utils/logger.js';
 import { findFirefoxBinaryWindows } from './windows-binary.js';
 import { resolveProfilePath } from './profile.js';
 import { findProfileLockHolder, formatProfileLockError } from './profile-lock.js';
-import { instancesDir, logsDir } from '../utils/paths.js';
+import { instancesDirs, logsDir } from '../utils/paths.js';
 
 // ---------------------------------------------------------------------------
 // Geckodriver binary finder
@@ -75,19 +76,21 @@ async function findGeckodriverInNpmPackage(): Promise<string | null> {
 }
 
 function lookupMarionettePort(): number | void {
-  const dir = instancesDir();
-  if (!existsSync(dir)) {
-    logDebug(`Failed to lookup Marionette port: ${dir} doesn't exist.`);
+  const dirs = instancesDirs().filter((dir) => existsSync(dir));
+  if (dirs.length === 0) {
+    logDebug(`Failed to lookup Marionette port: ${instancesDirs().join(' and ')} don't exist.`);
     return;
   }
-  const files = readdirSync(dir);
-  const portFiles = files.filter((f) => /^\d+\.port$/.test(f));
-  const mostRecent = portFiles
-    .map((f) => ({
-      name: f,
-      path: join(dir, f),
-      mtime: statSync(join(dir, f)).mtimeMs,
-    }))
+  const mostRecent = dirs
+    .flatMap((dir) =>
+      readdirSync(dir)
+        .filter((f) => /^\d+\.port$/.test(f))
+        .map((f) => ({
+          name: f,
+          path: join(dir, f),
+          mtime: statSync(join(dir, f)).mtimeMs,
+        }))
+    )
     .sort((a, b) => b.mtime - a.mtime)[0];
   if (mostRecent) {
     const pid = Number(mostRecent.name.substring(0, mostRecent.name.length - 5));
@@ -103,7 +106,7 @@ function lookupMarionettePort(): number | void {
       logDebug(`Failed to lookup Marionette port: "${content}" is not a number.`);
     }
   } else {
-    logDebug(`Failed to lookup Marionette port: No port file found in ${dir}.`);
+    logDebug(`Failed to lookup Marionette port: No port file found in ${dirs.join(' and ')}.`);
   }
 }
 
@@ -221,14 +224,20 @@ const BINARY_NOT_FOUND_HINT =
   'Unable to detect Firefox binary automatically, please provide the full path via ' +
   '--firefox-path';
 
+// WebDriver BiDi cannot handle the "resend POST data" prompt, which blocks the
+// tab (Bug 2095877). Accept it automatically, users can override with --pref.
+const DEFAULT_PREFS: Record<string, string | number | boolean> = {
+  'dom.confirm_repost.testing.always_accept': true,
+};
+
 export class FirefoxCore {
-  private currentContextId: string | null = null;
   private detectedBinaryPath: string | undefined;
   private driver: WebDriver | null = null;
   private geckodriverProcess: GeckodriverProcess = null;
   private closed = false;
   private sessionPending = false;
   private firefoxVersion: string | null = null;
+  private capabilities: Capabilities | null = null;
   private logFileFd: number | undefined;
   private logFilePath: string | undefined;
   private originalEnv: Record<string, string | undefined> = {};
@@ -239,7 +248,7 @@ export class FirefoxCore {
   /**
    * Launch Firefox (or connect to an existing instance) and establish BiDi connection
    */
-  async connect(): Promise<void> {
+  async connect(): Promise<WebDriver> {
     const isAndroid = this.options.androidDevice !== undefined;
     const androidPackage = this.options.androidPackage ?? 'org.mozilla.firefox';
     let resolvedMarionettePort: number | undefined;
@@ -274,13 +283,13 @@ export class FirefoxCore {
       const geckodriverPath = await findGeckodriver();
       logDebug(`Using geckodriver: ${geckodriverPath}`);
 
-      const mozOptions: Record<string, unknown> = { androidPackage };
+      const mozOptions: Record<string, unknown> = {
+        androidPackage,
+        prefs: { ...DEFAULT_PREFS, ...this.options.prefs },
+      };
       const deviceSerial = this.options.androidDevice;
       if (deviceSerial && deviceSerial !== 'auto') {
         mozOptions.androidDeviceSerial = deviceSerial;
-      }
-      if (this.options.prefs) {
-        mozOptions.prefs = this.options.prefs;
       }
 
       const caps = new Capabilities();
@@ -289,6 +298,7 @@ export class FirefoxCore {
       if (this.options.acceptInsecureCerts) {
         caps.set('acceptInsecureCerts', true);
       }
+      caps.setAlertBehavior(UserPromptHandler.IGNORE);
 
       const serviceBuilder = new firefox.ServiceBuilder(geckodriverPath);
       this.driver = firefox.Driver.createSession(caps, serviceBuilder.build());
@@ -315,7 +325,7 @@ export class FirefoxCore {
         throw new Error(
           `Another WebDriver session is already active in Firefox on 127.0.0.1:${port}, ` +
             'and Marionette allows only one at a time. If it belongs to another ' +
-            'firefox-devtools-mcp server started with --connect-existing, that server releases ' +
+            'firefox-mcp server started with --connect-existing, that server releases ' +
             'Firefox when it calls close_firefox_session or after it has been idle; try again then.'
         );
       }
@@ -363,6 +373,7 @@ export class FirefoxCore {
       // session in a locked state that blocks reconnection.
       const caps = new Capabilities();
       caps.set('webSocketUrl', true);
+      caps.setAlertBehavior(UserPromptHandler.IGNORE);
 
       // createSession() returns synchronously; the session is established async under the hood.
       // Passing geckodriverPath to ServiceBuilder prevents getBinaryPaths() from running,
@@ -424,6 +435,7 @@ export class FirefoxCore {
       // Standard path: launch a new Firefox via selenium-webdriver
       const firefoxOptions = new firefox.Options();
       firefoxOptions.enableBidi();
+      firefoxOptions.setAlertBehavior(UserPromptHandler.IGNORE);
 
       if (this.options.headless) {
         firefoxOptions.addArguments('-headless');
@@ -456,6 +468,9 @@ export class FirefoxCore {
       }
       if (this.options.acceptInsecureCerts) {
         firefoxOptions.setAcceptInsecureCerts(true);
+      }
+      for (const [name, value] of Object.entries(DEFAULT_PREFS)) {
+        firefoxOptions.setPreference(name, value);
       }
       if (this.options.prefs) {
         for (const [name, value] of Object.entries(this.options.prefs)) {
@@ -523,25 +538,21 @@ export class FirefoxCore {
     );
 
     // Retrieve the Firefox version from the returned capabilities.
-    const driverCapabilities = await this.driver.getCapabilities();
-    this.firefoxVersion = (driverCapabilities.get('browserVersion') as string) ?? null;
+    this.capabilities = await this.driver.getCapabilities();
+    this.firefoxVersion = (this.capabilities.get('browserVersion') as string) ?? null;
     logDebug(`Browser version: ${this.firefoxVersion}`);
 
     // In connect-existing mode, geckodriver can attach to a Firefox that was
     // started with --marionette but without --remote-debugging-port. Marionette
     // works, but the session has no BiDi endpoint, so most tools would later
     // fail with confusing errors. Detect this early with an actionable message.
-    if (this.options.connectExisting && !driverCapabilities.get('webSocketUrl')) {
+    if (this.options.connectExisting && !this.capabilities.get('webSocketUrl')) {
       throw new Error(
         'Connected to Firefox via Marionette, but the session has no WebDriver BiDi endpoint ' +
           '(missing webSocketUrl capability). Restart Firefox with both flags: ' +
           'firefox --marionette --remote-debugging-port.'
       );
     }
-
-    // Remember current window handle (browsing context)
-    this.currentContextId = await this.driver.getWindowHandle();
-    logDebug(`Browsing context ID: ${this.currentContextId}`);
 
     if (resolvedMarionettePort !== undefined) {
       this.options = {
@@ -550,13 +561,7 @@ export class FirefoxCore {
       };
     }
 
-    // Navigate if startUrl provided (skip for connectExisting to not disrupt the user's browsing)
-    if (this.options.startUrl && !this.options.connectExisting) {
-      await this.driver.get(this.options.startUrl);
-      logDebug(`Navigated to: ${this.options.startUrl}`);
-    }
-
-    log('Firefox DevTools ready');
+    return this.driver;
   }
 
   /**
@@ -596,71 +601,18 @@ export class FirefoxCore {
     }
   }
 
+  isConnected(): boolean {
+    return this.driver !== null;
+  }
+
   /**
-   * Get driver instance (throw if not connected)
+   * Get the capabilities of the current session
    */
-  getDriver(): WebDriver {
-    if (!this.driver) {
+  getCapabilities(): Capabilities {
+    if (!this.driver || !this.capabilities) {
       throw new Error('Driver not connected');
     }
-    return this.driver;
-  }
-
-  /**
-   * Ensure Firefox is still connected with a usable tab selected.
-   * If the previously selected tab is gone, recovers by switching to another
-   * tab or opening a new one. Returns false if the connection is unrecoverable.
-   */
-  async ensureConnected(): Promise<boolean> {
-    if (!this.driver) {
-      return false;
-    }
-
-    try {
-      await this.driver.getWindowHandle();
-      return true;
-    } catch (e) {
-      logDebug('Previously selected tab is no longer available', e);
-    }
-
-    try {
-      const tabs = await this.driver.getAllWindowHandles();
-      if (tabs.length) {
-        logDebug('Switching to the first tab');
-        for (const tab of tabs) {
-          if (typeof tab === 'string') {
-            await this.driver.switchTo().window(tab);
-            this.currentContextId = tab;
-            return true;
-          }
-        }
-      } else {
-        logDebug('All tabs have been closed, switching to a new tab');
-        await this.driver.switchTo().newWindow('tab');
-        this.currentContextId = await this.driver.getWindowHandle();
-        return true;
-      }
-    } catch (e) {
-      logDebug('Connection check failed: Firefox is not responsive', e);
-      return false;
-    }
-
-    logDebug('Unable to select a tab to the connected Firefox instance, restarting');
-    return false;
-  }
-
-  /**
-   * Get current browsing context ID
-   */
-  getCurrentContextId(): string | null {
-    return this.currentContextId;
-  }
-
-  /**
-   * Update current context ID (used by page management)
-   */
-  setCurrentContextId(contextId: string): void {
-    this.currentContextId = contextId;
+    return this.capabilities;
   }
 
   /**
@@ -718,7 +670,7 @@ export class FirefoxCore {
     // Null to prevent re-entrancy
     this.driver = null;
     this.geckodriverProcess = null;
-    this.currentContextId = null;
+    this.capabilities = null;
     this.logFilePath = undefined;
     this.profileWarning = null;
 

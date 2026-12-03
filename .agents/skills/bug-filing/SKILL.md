@@ -1,6 +1,6 @@
 ---
 name: bug-filing
-description: File a Bugzilla bug for firefox-devtools-mcp, or draft a bug summary and description. Use when the user asks to file a bug, wants a bug summary/description for a change, or needs to report a defect/enhancement/task in this repo. Drafts the summary and description, and opens a prefilled enter_bug.cgi form in the browser for the user to submit.
+description: File a Bugzilla bug for firefox-mcp, or draft a bug summary and description. Use when the user asks to file a bug, wants a bug summary/description for a change, or needs to report a defect/enhancement/task in this repo. Drafts the summary and description, and opens a prefilled enter_bug.cgi form in the browser for the user to submit.
 allowed-tools:
   - Bash(python3 .agents/skills/bug-filing/file-bug.py:*)
   - Bash(python3 .claude/skills/bug-filing/file-bug.py:*)
@@ -16,9 +16,9 @@ account.
 
 ## Workflow
 
-1. **Get the product, component and meta bug.** Read the "Issues" section of
-   `CONTRIBUTING.md`. It gives the product, the component, and the meta bug that
-   every new bug blocks. Use the values from that file, not values from memory.
+1. **Get the product and component.** Read the "Issues" section of
+   `CONTRIBUTING.md`. It gives the product and the component. Use the values
+   from that file, not values from memory.
 
 2. **Choose the bug type** (per Mozilla's task/defect/enhancement guide):
 
@@ -60,14 +60,14 @@ account.
 
    ```
    python3 .agents/skills/bug-filing/file-bug.py 'product=<P>' 'component=<C>' \
-       'blocked=<meta bug>' 'bug_type=<T>' 'short_desc=<summary>' 'comment=<description>'
+       'bug_type=<T>' 'short_desc=<summary>' 'comment=<description>'
    ```
 
    - Single-quote every `field=value` argument.
    - Write `short_desc` and `comment` as plain text, with backticks around code
      identifiers. The script does all the encoding.
-   - Add more fields when the bug needs them, for example `dependson=<bug>` or
-     `see_also=<url>`. The same key can repeat, for example a second `blocked`.
+   - Add more fields when the bug needs them, for example `blocked=<bug>`,
+     `dependson=<bug>` or `see_also=<url>`. The same key can repeat.
 
    The script prints a one-line confirmation. Never paste the URL into the reply:
    it is too long to be clickable. Report the summary instead.

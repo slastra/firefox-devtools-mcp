@@ -10,7 +10,12 @@
  */
 
 import { errorResponse, successResponse } from '../utils/response-helpers.js';
-import { defineModule, defineToolHandler, type ToolDefinition } from './module.js';
+import {
+  defineModule,
+  defineToolHandler,
+  openDialogsResponse,
+  type ToolDefinition,
+} from './module.js';
 
 // ============================================================================
 // Tool: restart_firefox
@@ -61,17 +66,10 @@ export const restartFirefoxTool = {
       },
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
-export const handleRestartFirefox = defineToolHandler(async (input: unknown) => {
-  const { firefoxPath, profilePath, env, headless, startUrl, prefs } = input as {
-    firefoxPath?: string;
-    profilePath?: string;
-    env?: string[];
-    headless?: boolean;
-    startUrl?: string;
-    prefs?: Record<string, string | number | boolean>;
-  };
+export const handleRestartFirefox = defineToolHandler<typeof restartFirefoxTool>(async (input) => {
+  const { firefoxPath, profilePath, env, headless, startUrl, prefs } = input;
 
   const { args, getFirefoxIfRunning, resetFirefox, setNextLaunchOptions } = await import(
     '../index.js'
@@ -115,6 +113,11 @@ export const handleRestartFirefox = defineToolHandler(async (input: unknown) => 
 
   if (currentFirefox && isConnected) {
     // Firefox is running - restart with new config
+    const dialogsResponse = await openDialogsResponse(currentFirefox, 'restart Firefox');
+    if (dialogsResponse) {
+      return dialogsResponse;
+    }
+
     const currentOptions = currentFirefox.getOptions();
 
     // Merge prefs: combine existing with new, new takes precedence
@@ -218,7 +221,7 @@ export const handleRestartFirefox = defineToolHandler(async (input: unknown) => 
       `Firefox configured. Will start on next tool call:\n${config.join('\n')}`
     );
   }
-});
+}, false);
 
 export const module = defineModule({
   name: 'launch',

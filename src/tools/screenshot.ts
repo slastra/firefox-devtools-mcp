@@ -29,7 +29,7 @@ export function effectiveMaxWidth(requested: number | undefined): number | undef
 const SAVE_TO_SCHEMA = {
   type: ['boolean', 'string'],
   description:
-    'Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.',
+    'Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.',
 } as const;
 
 // Tool definitions
@@ -51,7 +51,7 @@ export const screenshotPageTool = {
       maxWidth: MAX_WIDTH_SCHEMA,
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const screenshotByUidTool = {
   name: 'screenshot_by_uid',
@@ -71,7 +71,7 @@ export const screenshotByUidTool = {
     },
     required: ['uid'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 /**
  * Save screenshot to file and return text response with path.
@@ -101,53 +101,14 @@ function imageResponse(base64Png: string): McpToolResponse {
 }
 
 // Handlers
-export const handleScreenshotPage = defineToolHandler(async function handleScreenshotPage(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { fullPage, saveTo, maxWidth } = (args ?? {}) as {
-    fullPage?: boolean;
-    saveTo?: boolean | string;
-    maxWidth?: number;
-  };
+export const handleScreenshotPage = defineToolHandler<typeof screenshotPageTool>(
+  async function handleScreenshotPage(args): Promise<McpToolResponse> {
+    const { fullPage, saveTo, maxWidth } = args;
 
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
 
-  let base64Png = await firefox.takeScreenshotPage(fullPage === true);
-
-  if (!base64Png || typeof base64Png !== 'string') {
-    throw new Error('Invalid screenshot data');
-  }
-  const cap = effectiveMaxWidth(maxWidth);
-  if (cap) {
-    base64Png = await firefox.scaleScreenshot(base64Png, cap);
-  }
-
-  if (saveTo) {
-    return await saveScreenshot(base64Png, saveTo);
-  }
-
-  return imageResponse(base64Png);
-});
-
-export const handleScreenshotByUid = defineToolHandler(async function handleScreenshotByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid, saveTo, maxWidth } = args as {
-    uid: string;
-    saveTo?: boolean | string;
-    maxWidth?: number;
-  };
-
-  if (!uid || typeof uid !== 'string') {
-    throw new Error('uid required');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    let base64Png = await firefox.takeScreenshotByUid(uid);
+    let base64Png = await firefox.takeScreenshotPage(fullPage === true);
 
     if (!base64Png || typeof base64Png !== 'string') {
       throw new Error('Invalid screenshot data');
@@ -162,10 +123,43 @@ export const handleScreenshotByUid = defineToolHandler(async function handleScre
     }
 
     return imageResponse(base64Png);
-  } catch (error) {
-    throw handleUidError(error as Error, uid);
-  }
-});
+  },
+  false
+);
+
+export const handleScreenshotByUid = defineToolHandler<typeof screenshotByUidTool>(
+  async function handleScreenshotByUid(args): Promise<McpToolResponse> {
+    const { uid, saveTo, maxWidth } = args;
+
+    if (!uid || typeof uid !== 'string') {
+      throw new Error('uid required');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      let base64Png = await firefox.takeScreenshotByUid(uid);
+
+      if (!base64Png || typeof base64Png !== 'string') {
+        throw new Error('Invalid screenshot data');
+      }
+      const cap = effectiveMaxWidth(maxWidth);
+      if (cap) {
+        base64Png = await firefox.scaleScreenshot(base64Png, cap);
+      }
+
+      if (saveTo) {
+        return await saveScreenshot(base64Png, saveTo);
+      }
+
+      return imageResponse(base64Png);
+    } catch (error) {
+      throw handleUidError(error as Error, uid);
+    }
+  },
+  false
+);
 
 export const module = defineModule({
   name: 'screenshot',

@@ -3,20 +3,29 @@
  */
 
 import type { FirefoxLaunchOptions, ConsoleMessage, LogpointResult } from './types.js';
-import type { Browser, BrowsingContext, Network, Script } from 'webdriver-bidi-protocol';
+import type { Capabilities } from 'selenium-webdriver';
+import type { Browser, BrowsingContext, Network } from 'webdriver-bidi-protocol';
 import { FirefoxCore } from './core.js';
-import { BiDiFacade, type FirefoxExtension } from './bidi.js';
+import { BiDiFacade, ReadinessState, type FirefoxExtension } from './bidi.js';
 import { listExtensions, type ListExtensionsFilters } from './webextension.js';
-import { logDebug } from '../utils/logger.js';
-import { ConsoleEvents, NetworkEvents, DebuggingEvents, DownloadEvents } from './events/index.js';
+import { log, logDebug } from '../utils/logger.js';
+import {
+  ConsoleEvents,
+  NetworkEvents,
+  DebuggingEvents,
+  DownloadEvents,
+  DialogEvents,
+} from './events/index.js';
 import type { NetworkBodyResult } from './events/network.js';
 import {
   DomInteractions,
   type CheckedOutcome,
   type ClickOutcome,
   type FillOutcome,
+  type FocusedElement,
   type ScrollOutcome,
   type TextWithHeadings,
+  type WaitForOptions,
 } from './dom.js';
 import { PageManagement, type Landing } from './pages.js';
 import { CacheManagement, type CacheBehavior } from './cache.js';
@@ -27,6 +36,8 @@ import {
   type Snapshot,
   type SnapshotOptions,
 } from './snapshot/index.js';
+import type { ResolvedElement } from './snapshot/resolver.js';
+import { assertSupportedFirefoxVersion } from '../utils/version.js';
 
 /**
  * Main Firefox Client facade
@@ -38,6 +49,7 @@ export class FirefoxClient {
   private consoleEvents: ConsoleEvents | null = null;
   private networkEvents: NetworkEvents | null = null;
   private debuggingEvents: DebuggingEvents | null = null;
+  private dialogEvents: DialogEvents | null = null;
   private downloadEvents: DownloadEvents | null = null;
   private dom: DomInteractions | null = null;
   private pages: PageManagement | null = null;
@@ -70,7 +82,7 @@ export class FirefoxClient {
   }
 
   private getContext(): BrowsingContext.BrowsingContext {
-    const context = this.core.getCurrentContextId();
+    const context = this.getCurrentContextId();
     if (!context) {
       throw new Error('No active browsing context');
     }
@@ -81,11 +93,18 @@ export class FirefoxClient {
    * Connect and initialize all modules
    */
   async connect(): Promise<void> {
-    await this.core.connect();
-
-    const driver = this.core.getDriver();
-
+    const driver = await this.core.connect();
+    assertSupportedFirefoxVersion(this.core.getFirefoxVersion());
     this.bidi = new BiDiFacade(driver);
+    // Firefox creates a dedicated user context for sessions started at runtime,
+    // and reports it with this capability.
+    const userContext = this.core.getCapabilities().get('moz:userContext') as string | undefined;
+    if (userContext) {
+      await this.bidi.detectRestrictedUserContext(userContext);
+      if (this.bidi.getRestrictedUserContext()) {
+        log(`Session restricted to user context ${userContext}`);
+      }
+    }
 
     await this.applyLaunchViewport();
 
@@ -121,6 +140,14 @@ export class FirefoxClient {
       this.debuggingEvents = null;
     }
 
+    this.dialogEvents = new DialogEvents(this.bidi);
+    try {
+      await this.dialogEvents.subscribe();
+    } catch {
+      logDebug('Unable to subscribe to dialog events');
+      this.dialogEvents = null;
+    }
+
     this.downloadEvents = new DownloadEvents(this.bidi);
     try {
       await this.downloadEvents.subscribe();
@@ -133,20 +160,25 @@ export class FirefoxClient {
     this.dom = new DomInteractions(
       this.bidi,
       (context: BrowsingContext.BrowsingContext, uid: string) =>
-        this.snapshot!.resolveUidToElement(context, uid)
+        this.snapshot!.resolveUidToContextElement(context, uid)
     );
 
-    this.pages = new PageManagement(
-      driver,
-      () => this.core.getCurrentContextId(),
-      (id: string) => this.core.setCurrentContextId(id),
-      (method, params, options) => this.getBidi().sendCommand(method, params, options)
-    );
+    this.pages = new PageManagement(this.bidi);
 
     this.cache = new CacheManagement(
-      () => this.core.getCurrentContextId(),
+      () => this.getCurrentContextId(),
       (method, params, options) => this.getBidi().sendCommand(method, params, options)
     );
+
+    await this.pages.selectInitialContext();
+
+    // Navigate if startUrl provided (skip for connectExisting to not disrupt the user's browsing)
+    const { startUrl, connectExisting } = this.core.getOptions();
+    if (startUrl && !connectExisting) {
+      await this.pages.navigate(startUrl, ReadinessState.Complete);
+    }
+
+    log('Firefox DevTools ready');
   }
 
   /**
@@ -234,6 +266,10 @@ export class FirefoxClient {
     return await this.getDom().uploadFileByUid(this.getContext(), uid, filePath);
   }
 
+  async waitFor(options: WaitForOptions): Promise<number> {
+    return await this.getDom().waitFor(this.getContext(), options);
+  }
+
   async pressKey(key: string, uid?: string): Promise<void> {
     return await this.getDom().pressKey(this.getContext(), key, uid);
   }
@@ -243,6 +279,10 @@ export class FirefoxClient {
     options?: { uid?: string | undefined; submitKey?: string | undefined }
   ): Promise<void> {
     return await this.getDom().typeText(this.getContext(), text, options);
+  }
+
+  async getFocusedElement(): Promise<FocusedElement> {
+    return await this.getDom().getFocusedElement(this.getContext());
   }
 
   // ============================================================================
@@ -300,6 +340,46 @@ export class FirefoxClient {
     return await this.pages.setViewportSize(width, height);
   }
 
+  async raceAgainstDialogOpened<T>(
+    fn: () => Promise<T>,
+    dialogOpenedResponse: (dialog: BrowsingContext.UserPromptOpenedParameters) => T
+  ) {
+    if (!this.dialogEvents) {
+      throw new Error('Dialog events not available');
+    }
+    return await this.dialogEvents.raceAgainstDialogOpened(
+      fn,
+      () => this.getCurrentContextId(),
+      dialogOpenedResponse
+    );
+  }
+
+  getCurrentDialog() {
+    if (!this.dialogEvents) {
+      throw new Error('Dialog events not available');
+    }
+    return this.dialogEvents.getDialog(this.getContext());
+  }
+
+  async getPagesWithDialogs(): Promise<
+    Array<{
+      idx: number;
+      title: string;
+      url: string;
+      dialog: BrowsingContext.UserPromptOpenedParameters;
+    }>
+  > {
+    const dialogEvents = this.dialogEvents;
+    if (!this.pages || !dialogEvents?.hasDialogs()) {
+      return [];
+    }
+    await this.pages.refreshTabs();
+    return this.pages.getTabs().flatMap(({ actor, title, url }, idx) => {
+      const dialog = dialogEvents.getDialog(actor);
+      return dialog ? [{ idx, title, url, dialog }] : [];
+    });
+  }
+
   async acceptDialog(promptText?: string): Promise<void> {
     if (!this.pages) {
       throw new Error('Not connected');
@@ -321,7 +401,7 @@ export class FirefoxClient {
     return this.pages.getTabs();
   }
 
-  getSelectedTabIdx(): number {
+  getSelectedTabIdx(): number | null {
     if (!this.pages) {
       throw new Error('Not connected');
     }
@@ -468,7 +548,11 @@ export class FirefoxClient {
     } else if (behavior === 'denied') {
       downloadBehavior = { type: 'denied' };
     }
-    await this.getBidi().sendCommand('browser.setDownloadBehavior', { downloadBehavior });
+    const userContext = this.getRestrictedUserContext();
+    await this.getBidi().sendCommand('browser.setDownloadBehavior', {
+      downloadBehavior,
+      ...(userContext ? { userContexts: [userContext] } : {}),
+    });
   }
 
   // ============================================================================
@@ -487,8 +571,8 @@ export class FirefoxClient {
     return await this.getSnapshot().resolveUidToSelector(this.getContext(), uid);
   }
 
-  async resolveUidToElement(uid: string): Promise<Script.SharedReference> {
-    return await this.getSnapshot().resolveUidToElement(this.getContext(), uid);
+  async resolveUidToContextElement(uid: string): Promise<ResolvedElement> {
+    return await this.getSnapshot().resolveUidToContextElement(this.getContext(), uid);
   }
 
   async clearSnapshot(): Promise<void> {
@@ -538,27 +622,39 @@ export class FirefoxClient {
     this.getBidi().sendCommand(method, params, options);
 
   /**
-   * Get WebDriver instance (for advanced operations)
+   * Get the capabilities of the WebDriver session
    * @internal
    */
-  getDriver(): any {
-    return this.core.getDriver();
+  getCapabilities(): Capabilities {
+    return this.core.getCapabilities();
   }
 
   /**
-   * Get current browsing context ID (for advanced operations)
+   * Get current browsing context ID
    * @internal
    */
   getCurrentContextId(): string | null {
-    return this.core.getCurrentContextId();
+    return this.pages?.getCurrentContextId() ?? null;
   }
 
   /**
-   * Update current browsing context ID
-   * @internal
+   * Throw unless the id is a privileged (chrome) context
    */
-  setCurrentContextId(contextId: string): void {
-    this.core.setCurrentContextId(contextId);
+  async assertPrivilegedContext(contextId: string): Promise<void> {
+    if (!this.pages) {
+      throw new Error('Not connected');
+    }
+    await this.pages.assertPrivilegedContext(contextId);
+  }
+
+  /**
+   * Make a privileged (chrome) context the current context
+   */
+  async selectPrivilegedContext(contextId: string): Promise<void> {
+    if (!this.pages) {
+      throw new Error('Not connected');
+    }
+    await this.pages.selectPrivilegedContext(contextId);
   }
 
   /**
@@ -567,7 +663,17 @@ export class FirefoxClient {
    * tab or opening a new one. Returns false if the connection is unrecoverable.
    */
   async ensureConnected(): Promise<boolean> {
-    return await this.core.ensureConnected();
+    if (!this.pages || !this.core.isConnected()) {
+      return false;
+    }
+    return await this.pages.ensureCurrentContext();
+  }
+
+  /**
+   * User context the session is restricted to, or null for an unrestricted session.
+   */
+  getRestrictedUserContext(): string | null {
+    return this.bidi?.getRestrictedUserContext() ?? null;
   }
 
   /**

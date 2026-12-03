@@ -64,16 +64,16 @@ export function formatSnapshotTree(
     attrs.push(`type=${node.type}`);
   }
 
+  if (node.checked !== undefined) {
+    attrs.push(node.checked ? 'checked' : 'unchecked');
+  }
+
   // Value
   if (node.value) {
     attrs.push(`value="${truncate(node.value, maxAttrLength)}"`);
   }
 
-  // Form control state: what a model needs before it clicks or fills, so not behind
-  // includeAttributes
-  if (node.checked !== undefined) {
-    attrs.push(node.checked ? 'checked' : 'unchecked');
-  }
+  // What a model needs before it clicks or fills, so not behind includeAttributes
   if (node.disabled) {
     attrs.push('disabled');
   }

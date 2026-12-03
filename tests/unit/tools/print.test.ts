@@ -25,12 +25,16 @@ describe('Print Tool', () => {
     const FAKE_BASE64 = Buffer.from('%PDF-fake').toString('base64');
     const tempDir = join(tmpdir(), `print-test-${process.pid}`);
     const printPage = vi.fn().mockResolvedValue(FAKE_BASE64);
+    const raceAgainstDialogOpened = vi.fn().mockImplementation((fn: () => any) => fn());
+    const getCurrentDialog = vi.fn().mockReturnValue(undefined);
 
     beforeEach(() => {
       printPage.mockClear();
       vi.doMock('../../../src/index.js', () => ({
         args: { unrestrictedSavePaths: true },
-        getFirefox: vi.fn().mockResolvedValue({ printPage }),
+        getFirefox: vi
+          .fn()
+          .mockResolvedValue({ printPage, getCurrentDialog, raceAgainstDialogOpened }),
       }));
     });
 
@@ -59,7 +63,7 @@ describe('Print Tool', () => {
       const result = await handlePrintPage({});
 
       expect(result.isError).toBeUndefined();
-      const outputPath = join(MOCK_HOME, '.firefox-devtools-mcp', 'output');
+      const outputPath = join(MOCK_HOME, '.firefox-mcp', 'output');
       const files = readdirSync(outputPath);
       expect(files).toHaveLength(1);
       expect(files[0]).toMatch(/^page-.*\.pdf$/);

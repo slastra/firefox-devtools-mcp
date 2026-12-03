@@ -8,9 +8,10 @@ import type {
   EmptyResult,
   Network,
   Script,
+  Session,
 } from 'webdriver-bidi-protocol';
 import { logDebug } from '../utils/logger.js';
-import { BiDiTimeoutError } from '../utils/errors.js';
+import { BiDiTimeoutError, RestrictedSessionError } from '../utils/errors.js';
 import { remoteValueToNative } from '../utils/remote-value.js';
 
 // Firefox-specific events
@@ -114,6 +115,11 @@ export const ReadinessState = {
   BrowsingContext.ReadinessState
 >;
 
+export const CreateType = {
+  Tab: 'tab' as BrowsingContext.CreateType,
+  Window: 'window' as BrowsingContext.CreateType,
+} as const satisfies Record<keyof typeof BrowsingContext.CreateType, BrowsingContext.CreateType>;
+
 export const DataType = {
   Request: 'request' as Network.DataType,
   Response: 'response' as Network.DataType,
@@ -122,18 +128,54 @@ export const DataType = {
 export class BiDiFacade extends EventEmitter<FirefoxEventMap> {
   private listening = false;
   private nextCommandId = 1;
+  private userContext: string | null = null;
 
   constructor(private readonly driver: WebDriver) {
     super();
   }
 
-  async subscribe(events: FirefoxEventName | FirefoxEventName[]) {
+  /**
+   * Restrict the facade to the user context of the session, if Firefox enforces
+   * the restriction. The user context alone is not enough: the restriction also
+   * depends on a Firefox pref. A restricted session rejects browser.getUserContexts.
+   */
+  async detectRestrictedUserContext(userContext: string): Promise<void> {
+    try {
+      await this.sendCommand('browser.getUserContexts', {});
+    } catch (error) {
+      if (error instanceof RestrictedSessionError) {
+        this.userContext = userContext;
+      } else {
+        logDebug('Unable to check if the session is restricted', error);
+      }
+    }
+  }
+
+  /**
+   * User context the session is restricted to, or null for an unrestricted session.
+   */
+  getRestrictedUserContext(): string | null {
+    return this.userContext;
+  }
+
+  /**
+   * Subscribe to events, and return the subscription id.
+   * A restricted session only accepts subscriptions to its user context, and
+   * these can only be removed by subscription id, not by event names.
+   */
+  async subscribe(
+    events: FirefoxEventName | [FirefoxEventName, ...FirefoxEventName[]]
+  ): Promise<Session.Subscription> {
     const bidi = await this.driver.getBidi();
     if (!this.listening) {
       this.listenForEvents(bidi.socket);
       this.listening = true;
     }
-    await bidi.subscribe(events);
+    const result = await this.sendCommand('session.subscribe', {
+      events: typeof events === 'string' ? [events] : events,
+      ...(this.userContext ? { userContexts: [this.userContext] } : {}),
+    });
+    return result.subscription;
   }
 
   async sendCommand<T extends keyof FirefoxCommands>(
@@ -162,7 +204,15 @@ export class BiDiFacade extends EventEmitter<FirefoxEventMap> {
           if (payload.id === id) {
             clearTimeout(timeoutId);
             ws.off('message', messageHandler);
-            if (payload.error) {
+            // Only rewrite the error for commands which are not available at all
+            // in a restricted session. Firefox uses the same error for privileged
+            // pages, and for allowed commands with missing user context parameters.
+            if (
+              payload.error === 'unsupported operation' &&
+              payload.message?.startsWith(`${method} is not supported in a session restricted`)
+            ) {
+              reject(new RestrictedSessionError(method));
+            } else if (payload.error) {
               const details = payload.message ? `: ${payload.message}` : '';
               reject(new Error(`BiDi error: ${JSON.stringify(payload.error)}${details}`));
             } else {

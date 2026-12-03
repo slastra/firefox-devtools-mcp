@@ -1,5 +1,5 @@
 /**
- * Network monitoring tools for Firefox DevTools MCP
+ * Network monitoring tools for Firefox MCP
  * Provides network request inspection capabilities
  */
 
@@ -88,7 +88,7 @@ export const listNetworkRequestsTool = {
       saveTo: {
         type: ['boolean', 'string'],
         description:
-          'Save matching requests to a file as JSON instead of returning them inline. Saves full untruncated headers by default; pass detail=summary or min for a lean form, or an explicit limit to cap how many are saved (default: all matching). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.',
+          'Save matching requests to a file as JSON instead of returning them inline. Saves full untruncated headers by default; pass detail=summary or min for a lean form, or an explicit limit to cap how many are saved (default: all matching). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.',
       },
       preview: {
         type: 'number',
@@ -97,7 +97,7 @@ export const listNetworkRequestsTool = {
       },
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const getNetworkRequestTool = {
   name: 'get_network_request',
@@ -125,7 +125,7 @@ export const getNetworkRequestTool = {
       saveTo: {
         type: ['boolean', 'string'],
         description:
-          'Save the request details with full untruncated headers and bodies to a file as JSON instead of returning them inline (binary bodies are stored base64-encoded). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.',
+          'Save the request details with full untruncated headers and bodies to a file as JSON instead of returning them inline (binary bodies are stored base64-encoded). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.',
       },
       preview: {
         type: 'number',
@@ -134,7 +134,7 @@ export const getNetworkRequestTool = {
       },
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const setNetworkCacheTool = {
   name: 'set_network_cache',
@@ -159,7 +159,7 @@ export const setNetworkCacheTool = {
     },
     required: ['behavior'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 /**
  * Fetch a body without letting a missing facade method or transport error fail
@@ -229,8 +229,8 @@ function renderBodyForFile(result: NetworkBodyResult): {
 }
 
 // Tool handlers
-export const handleListNetworkRequests = defineToolHandler(
-  async (args: unknown): Promise<McpToolResponse> => {
+export const handleListNetworkRequests = defineToolHandler<typeof listNetworkRequestsTool>(
+  async (args): Promise<McpToolResponse> => {
     const {
       limit,
       sinceMs,
@@ -246,22 +246,7 @@ export const handleListNetworkRequests = defineToolHandler(
       format = 'text',
       saveTo,
       preview,
-    } = (args as {
-      limit?: number;
-      sinceMs?: number;
-      urlContains?: string;
-      method?: string;
-      status?: number;
-      statusMin?: number;
-      statusMax?: number;
-      isXHR?: boolean;
-      resourceType?: string;
-      sortBy?: 'timestamp' | 'duration' | 'status';
-      detail?: 'summary' | 'min' | 'full';
-      format?: 'text' | 'json';
-      saveTo?: boolean | string;
-      preview?: number;
-    }) || {};
+    } = args;
 
     const { getFirefox } = await import('../index.js');
     const firefox = await getFirefox();
@@ -473,18 +458,13 @@ export const handleListNetworkRequests = defineToolHandler(
           moreFooter
       );
     }
-  }
+  },
+  false
 );
 
-export const handleGetNetworkRequest = defineToolHandler(
-  async (args: unknown): Promise<McpToolResponse> => {
-    const { id, url, format, saveTo, preview } = args as {
-      id?: string;
-      url?: string;
-      format?: 'text' | 'json';
-      saveTo?: boolean | string;
-      preview?: number;
-    };
+export const handleGetNetworkRequest = defineToolHandler<typeof getNetworkRequestTool>(
+  async (args): Promise<McpToolResponse> => {
+    const { id, url, format, saveTo, preview } = args;
 
     if (!id && !url) {
       return errorResponse('id or url required');
@@ -599,12 +579,13 @@ export const handleGetNetworkRequest = defineToolHandler(
     }
 
     return successResponse(JSON.stringify(details, null, 2));
-  }
+  },
+  false
 );
 
-export const handleSetNetworkCache = defineToolHandler(
-  async (args: unknown): Promise<McpToolResponse> => {
-    const { behavior, scope } = (args as { behavior?: unknown; scope?: unknown }) || {};
+export const handleSetNetworkCache = defineToolHandler<typeof setNetworkCacheTool>(
+  async (args): Promise<McpToolResponse> => {
+    const { behavior, scope } = args;
 
     // An unrecognised value is rejected rather than defaulting: silently caching
     // when the caller asked to bypass would quietly invalidate their measurement.
@@ -628,7 +609,8 @@ export const handleSetNetworkCache = defineToolHandler(
       `cache ${behavior} (${isGlobal ? 'all tabs' : 'selected tab'})` +
         (behavior === 'bypass' ? " — set behavior='default' to restore caching" : '')
     );
-  }
+  },
+  false
 );
 
 export const module = defineModule({
@@ -637,6 +619,6 @@ export const module = defineModule({
   tools: [
     [listNetworkRequestsTool, handleListNetworkRequests],
     [getNetworkRequestTool, handleGetNetworkRequest],
-    [setNetworkCacheTool, handleSetNetworkCache],
+    [setNetworkCacheTool, handleSetNetworkCache, { unavailableInRestrictedSession: true }],
   ],
 });

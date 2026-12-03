@@ -1,5 +1,5 @@
 /**
- * Custom error classes for Firefox DevTools MCP
+ * Custom error classes for Firefox MCP
  */
 
 /**
@@ -31,6 +31,16 @@ export class BiDiTimeoutError extends Error {
   constructor(method: string) {
     super(`BiDi command timeout: ${method}`);
     this.name = 'BiDiTimeoutError';
+  }
+}
+
+/**
+ * Error thrown when a session restricted to a container rejects a BiDi command
+ */
+export class RestrictedSessionError extends Error {
+  constructor(method: string) {
+    super(`${method} is not available in a session restricted to a container.`);
+    this.name = 'RestrictedSessionError';
   }
 }
 

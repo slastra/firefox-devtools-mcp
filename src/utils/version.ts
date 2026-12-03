@@ -26,3 +26,17 @@ export function compareVersions(versionA: string, versionB: string): number {
   }
   return 0;
 }
+
+export const MIN_SUPPORTED_FIREFOX_VERSION = '153';
+
+/**
+ * Throw if the version is older than the oldest supported Firefox. A null
+ * version is accepted, since it cannot be checked.
+ */
+export function assertSupportedFirefoxVersion(version: string | null): void {
+  if (version !== null && compareVersions(version, MIN_SUPPORTED_FIREFOX_VERSION) < 0) {
+    throw new Error(
+      `Firefox ${version} is not supported. Firefox MCP requires Firefox ${MIN_SUPPORTED_FIREFOX_VERSION} or later.`
+    );
+  }
+}

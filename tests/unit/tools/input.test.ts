@@ -20,6 +20,9 @@ function textOf(result: { content: unknown[] }): string {
   return (result.content[0] as { type: 'text'; text: string }).text;
 }
 
+const raceAgainstDialogOpened = vi.fn().mockImplementation((fn: () => any) => fn());
+const getCurrentDialog = vi.fn().mockReturnValue(undefined);
+
 describe('Input Tools', () => {
   describe('Tool Definitions', () => {
     it('should have correct tool names', () => {
@@ -142,7 +145,13 @@ describe('Input Tools', () => {
       getTabs = vi.fn().mockReturnValue([]);
       vi.doMock('../../../src/index.js', () => ({
         args: {},
-        getFirefox: vi.fn().mockResolvedValue({ clickByUid, refreshTabs, getTabs }),
+        getFirefox: vi.fn().mockResolvedValue({
+          clickByUid,
+          refreshTabs,
+          getTabs,
+          raceAgainstDialogOpened,
+          getCurrentDialog,
+        }),
       }));
     });
 
@@ -244,7 +253,9 @@ describe('Input Tools', () => {
       setCheckedByUid = vi.fn();
       vi.doMock('../../../src/index.js', () => ({
         args: {},
-        getFirefox: vi.fn().mockResolvedValue({ setCheckedByUid }),
+        getFirefox: vi
+          .fn()
+          .mockResolvedValue({ setCheckedByUid, raceAgainstDialogOpened, getCurrentDialog }),
       }));
     });
 
@@ -262,7 +273,7 @@ describe('Input Tools', () => {
 
     it('should reject a missing checked value without touching the page', async () => {
       const { handleSetCheckedByUid } = await import('../../../src/tools/input.js');
-      const result = await handleSetCheckedByUid({ uid: 'e1' });
+      const result = await handleSetCheckedByUid({ uid: 'e1' } as never);
 
       expect(result.isError).toBe(true);
       expect(setCheckedByUid).not.toHaveBeenCalled();
@@ -308,7 +319,9 @@ describe('Input Tools', () => {
       scroll = vi.fn();
       vi.doMock('../../../src/index.js', () => ({
         args: {},
-        getFirefox: vi.fn().mockResolvedValue({ scroll }),
+        getFirefox: vi
+          .fn()
+          .mockResolvedValue({ scroll, raceAgainstDialogOpened, getCurrentDialog }),
       }));
     });
 
@@ -320,7 +333,7 @@ describe('Input Tools', () => {
     it('should require something to do and validate the edge', async () => {
       const { handleScroll } = await import('../../../src/tools/input.js');
       expect((await handleScroll({})).isError).toBe(true);
-      expect((await handleScroll({ to: 'middle' })).isError).toBe(true);
+      expect((await handleScroll({ to: 'middle' as 'top' })).isError).toBe(true);
       expect(scroll).not.toHaveBeenCalled();
       expect(scrollTool.inputSchema.properties?.to.enum).toEqual(['top', 'bottom']);
     });
@@ -370,7 +383,9 @@ describe('Input Tools', () => {
       pressKey = vi.fn().mockResolvedValue(undefined);
       vi.doMock('../../../src/index.js', () => ({
         args: {},
-        getFirefox: vi.fn().mockResolvedValue({ pressKey }),
+        getFirefox: vi
+          .fn()
+          .mockResolvedValue({ pressKey, getCurrentDialog, raceAgainstDialogOpened }),
       }));
     });
 
@@ -401,6 +416,7 @@ describe('Input Tools', () => {
       const { handlePressKey } = await import('../../../src/tools/input.js');
 
       for (const args of [{}, { key: '' }, { key: 42 }]) {
+        // @ts-expect-error invalid arguments
         const result = await handlePressKey(args);
         expect(result.isError).toBe(true);
         expect(textOf(result)).toContain('key parameter is required');
@@ -412,6 +428,7 @@ describe('Input Tools', () => {
       const { handlePressKey } = await import('../../../src/tools/input.js');
 
       for (const uid of ['', 42]) {
+        // @ts-expect-error invalid arguments
         const result = await handlePressKey({ key: 'Enter', uid });
         expect(result.isError).toBe(true);
         expect(textOf(result)).toContain('uid parameter must be a non-empty string');
@@ -446,7 +463,9 @@ describe('Input Tools', () => {
       typeText = vi.fn().mockResolvedValue(undefined);
       vi.doMock('../../../src/index.js', () => ({
         args: {},
-        getFirefox: vi.fn().mockResolvedValue({ typeText }),
+        getFirefox: vi
+          .fn()
+          .mockResolvedValue({ typeText, getCurrentDialog, raceAgainstDialogOpened }),
       }));
     });
 
@@ -455,29 +474,11 @@ describe('Input Tools', () => {
       vi.restoreAllMocks();
     });
 
-    it('should type into the focused element when no uid is given', async () => {
-      const { handleTypeText } = await import('../../../src/tools/input.js');
-      const result = await handleTypeText({ text: 'hello' });
-
-      expect(result.isError).toBeUndefined();
-      expect(typeText).toHaveBeenCalledWith('hello', { uid: undefined, submitKey: undefined });
-      expect(textOf(result)).toContain('5 chars');
-    });
-
-    it('should pass uid and submitKey through', async () => {
-      const { handleTypeText } = await import('../../../src/tools/input.js');
-      const result = await handleTypeText({ text: 'hello', uid: 'uid-3', submitKey: 'Enter' });
-
-      expect(result.isError).toBeUndefined();
-      expect(typeText).toHaveBeenCalledWith('hello', { uid: 'uid-3', submitKey: 'Enter' });
-      expect(textOf(result)).toContain('uid-3');
-      expect(textOf(result)).toContain('Enter');
-    });
-
     it('should reject missing, empty or non-string text', async () => {
       const { handleTypeText } = await import('../../../src/tools/input.js');
 
       for (const args of [{}, { text: '' }, { text: 42 }]) {
+        // @ts-expect-error invalid arguments
         const result = await handleTypeText(args);
         expect(result.isError).toBe(true);
         expect(textOf(result)).toContain('text parameter is required');

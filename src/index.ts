@@ -13,7 +13,7 @@ import {
 import { SERVER_NAME, SERVER_VERSION } from './config/constants.js';
 import { log, logError, logDebug, setupLogFile, flushLogs } from './utils/logger.js';
 import { parsePrefs } from './cli.js';
-import { defaultProfileDir } from './utils/paths.js';
+import { defaultProfileDir, migrateHomeRoot } from './utils/paths.js';
 import type { parseArguments } from './cli.js';
 import { FirefoxDevTools } from './firefox/index.js';
 import type { FirefoxLaunchOptions } from './firefox/types.js';
@@ -40,6 +40,9 @@ let existingFirefoxReconnectOptions: FirefoxLaunchOptions | null = null;
 let pendingWarning: string | null = null;
 // A connection being made; concurrent first tool calls wait on it instead of launching another.
 let connecting: Promise<FirefoxDevTools> | null = null;
+// Whether the last connected session was restricted to a container. Kept after
+// a disconnect, as reconnecting to the same Firefox gives the same restriction.
+let restrictedSession = false;
 
 /**
  * Reset Firefox instance (used when disconnection is detected).
@@ -195,6 +198,7 @@ async function connectFirefox(): Promise<FirefoxDevTools> {
       existingFirefoxReconnectOptions = { ...instance.getOptions() };
     }
     pendingWarning = instance.getAndClearProfileWarning();
+    restrictedSession = instance.getRestrictedUserContext() !== null;
     return instance;
   } catch (error) {
     existingFirefoxReconnectOptions = null;
@@ -261,6 +265,8 @@ export async function run(
     setupLogFile(args.logFile);
   }
 
+  migrateHomeRoot();
+
   // Resolve which tool modules to expose from --tools / --tool-preset (applying
   // deprecated flags and the privileged capability gate) and build their tools.
   const {
@@ -268,6 +274,7 @@ export async function run(
     warnings,
     toolDefinitions: allTools,
     handlers: toolHandlers,
+    unavailableInRestrictedSession,
     instructions,
   } = buildToolset({
     tools: args.tools,
@@ -301,17 +308,23 @@ export async function run(
     },
     {
       capabilities: {
-        tools: {},
+        tools: { listChanged: true },
       },
       instructions,
     }
   );
 
+  const restrictedSessionTools = allTools.filter(
+    (tool) => !unavailableInRestrictedSession.has(tool.name)
+  );
+  let listedRestrictedSession = false;
+
   // List available tools
   mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => {
     log('Listing available tools');
+    listedRestrictedSession = restrictedSession;
     return {
-      tools: allTools,
+      tools: restrictedSession ? restrictedSessionTools : allTools,
     };
   });
 
@@ -339,6 +352,19 @@ export async function run(
     activeCalls++;
     try {
       await disconnecting;
+      if (unavailableInRestrictedSession.has(name)) {
+        // The restriction is only known once connected, and can change after a
+        // restart. Connect only once: a second attempt would drop the options of
+        // a restart, or prompt the user again in connect-existing mode.
+        try {
+          await getFirefox();
+        } catch (error) {
+          return errorResponse(error instanceof Error ? error : String(error));
+        }
+        if (restrictedSession) {
+          return errorResponse(`${name} is not available in a session restricted to a container.`);
+        }
+      }
       const result = await handler(args);
       if (releasedAfterMs !== null && firefox) {
         result.content.unshift({ type: 'text', text: idleReleaseNote(releasedAfterMs) });
@@ -361,6 +387,13 @@ export async function run(
       logError(`Error executing tool ${name}`, error);
       throw error;
     } finally {
+      // The tool list is only known once a tool call connected to Firefox.
+      if (restrictedSession !== listedRestrictedSession) {
+        listedRestrictedSession = restrictedSession;
+        mcpServer.server
+          .sendToolListChanged()
+          .catch((error) => logError('Error sending tool list change', error));
+      }
       activeCalls--;
       const releaseMs = firefox ? idleReleaseMs(firefox.getOptions(), idleOptions) : null;
       if (!shuttingDown && activeCalls === 0 && releaseMs !== null) {
@@ -385,7 +418,7 @@ export async function run(
   const transport = new StdioServerTransport();
   await mcpServer.connect(transport);
 
-  log('Firefox DevTools MCP server running on stdio');
+  log('Firefox MCP server running on stdio');
   log('Ready to accept tool requests');
 
   // Clean up the Marionette session so Firefox accepts new connections.

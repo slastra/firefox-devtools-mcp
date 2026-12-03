@@ -233,4 +233,163 @@ describe('Snapshot Integration Tests', () => {
 
     expect(hasInvisibleButton).toBe(false);
   }, 10000);
+
+  describe('shadow DOM', () => {
+    const SHADOW_PAGE = fixtureUrl('shadow-dom.html');
+
+    function shadowNode(snapshot: { json: { root: SnapshotNode } }, id: string) {
+      return findNodeInSnapshot(snapshot.json.root, (node) => node.id === id);
+    }
+
+    it('should include the elements of an open shadow root', async () => {
+      await firefox.navigate(SHADOW_PAGE);
+
+      const snapshot = await firefox.takeSnapshot();
+
+      expect(shadowNode(snapshot, 'deepBtn')?.name).toBe('Deep');
+    }, 10000);
+
+    it('should let shadow DOM elements be filled and clicked by UID', async () => {
+      await firefox.navigate(SHADOW_PAGE);
+      const snapshot = await firefox.takeSnapshot();
+
+      await firefox.fillByUid(shadowNode(snapshot, 'deep')!.uid, 'abc');
+      await firefox.clickByUid(shadowNode(snapshot, 'deepBtn')!.uid);
+
+      expect(await firefox.evaluate('document.getElementById("out").textContent')).toBe('open:abc');
+    }, 10000);
+
+    it('should leave out the shadow root of a hidden host', async () => {
+      await firefox.navigate(SHADOW_PAGE);
+
+      const snapshot = await firefox.takeSnapshot({ includeAll: true });
+
+      expect(findNodesInSnapshot(snapshot.json.root, (node) => node.id === 'deepBtn')).toHaveLength(
+        1
+      );
+    }, 10000);
+
+    describe('slots', () => {
+      const SLOT_PAGE = fixtureUrl('shadow-slots.html');
+
+      function hasNode(snapshot: { json: { root: SnapshotNode } }, id: string) {
+        return findNodesInSnapshot(snapshot.json.root, (node) => node.id === id).length > 0;
+      }
+
+      it('should show slotted elements at their slot', async () => {
+        await firefox.navigate(SLOT_PAGE);
+
+        const snapshot = await firefox.takeSnapshot();
+
+        expect(shadowNode(snapshot, 'filledBar')?.children.map((node) => node.id)).toEqual([
+          'slotted',
+        ]);
+      }, 10000);
+
+      it('should leave out light children that are not assigned to a slot', async () => {
+        await firefox.navigate(SLOT_PAGE);
+
+        const snapshot = await firefox.takeSnapshot({ includeAll: true });
+
+        expect(hasNode(snapshot, 'stray')).toBe(false);
+      }, 10000);
+
+      it('should show fallback content only when nothing is assigned to the slot', async () => {
+        await firefox.navigate(SLOT_PAGE);
+
+        const snapshot = await firefox.takeSnapshot({ includeAll: true });
+
+        expect(hasNode(snapshot, 'filledFallback')).toBe(false);
+        expect(hasNode(snapshot, 'emptyFallback')).toBe(true);
+      }, 10000);
+
+      it('should leave out slotted elements whose slot is hidden', async () => {
+        await firefox.navigate(SLOT_PAGE);
+
+        const snapshot = await firefox.takeSnapshot({ includeAll: true });
+
+        expect(hasNode(snapshot, 'covered')).toBe(false);
+      }, 10000);
+
+      it('should take text from the nodes a slot shows', async () => {
+        await firefox.navigate(SLOT_PAGE);
+
+        for (const includeAll of [false, true]) {
+          const snapshot = await firefox.takeSnapshot({ includeAll });
+
+          const texts = findNodesInSnapshot(shadowNode(snapshot, 'texts')!, (node) => !!node.text);
+          expect(texts.map((node) => `${node.tag}:${node.text}`)).toEqual([
+            'button:Save',
+            'button:Fallback',
+            'button:Forwarded',
+            'p:Note',
+          ]);
+        }
+      }, 10000);
+    });
+  });
+
+  describe('form controls', () => {
+    const CONTROLS_PAGE = fixtureUrl('form-controls.html');
+
+    function lineOf(text: string, name: string): string | undefined {
+      return text.split('\n').find((line) => line.includes(`"${name}"`));
+    }
+
+    it('should name a control after the label that wraps it', async () => {
+      await firefox.navigate(CONTROLS_PAGE);
+
+      const { text } = await firefox.takeSnapshot();
+
+      expect(lineOf(text, 'Username')).toContain('input');
+      expect(lineOf(text, 'Remember me')).toContain('input');
+    }, 10000);
+
+    it('should leave the options out of the name of a select', async () => {
+      await firefox.navigate(CONTROLS_PAGE);
+
+      const { text } = await firefox.takeSnapshot();
+
+      expect(lineOf(text, 'Team')).toContain('select');
+    }, 10000);
+
+    it('should still name a control after a label pointing at it by id', async () => {
+      await firefox.navigate(CONTROLS_PAGE);
+
+      const { text } = await firefox.takeSnapshot();
+
+      expect(lineOf(text, 'Mail')).toContain('input');
+    }, 10000);
+
+    it('should show the input type', async () => {
+      await firefox.navigate(CONTROLS_PAGE);
+
+      const { text } = await firefox.takeSnapshot();
+
+      expect(lineOf(text, 'Mail')).toContain('type=email');
+      expect(lineOf(text, 'Remember me')).toContain('type=checkbox');
+    }, 10000);
+
+    it('should show whether a checkbox is checked', async () => {
+      await firefox.navigate(CONTROLS_PAGE);
+
+      const before = await firefox.takeSnapshot();
+      const { uid } = findNodeInSnapshot(before.json.root, (n) => n.id === 'remember')!;
+      await firefox.clickByUid(uid);
+      const after = await firefox.takeSnapshot();
+
+      expect(lineOf(before.text, 'Remember me')).toContain('unchecked');
+      expect(lineOf(after.text, 'Remember me')).toMatch(/ checked( |$)/);
+      expect(lineOf(after.text, 'Remember me')).not.toContain('unchecked');
+    }, 10000);
+
+    it('should keep the value of a password field out of the snapshot', async () => {
+      await firefox.navigate(CONTROLS_PAGE);
+
+      const { text } = await firefox.takeSnapshot();
+
+      expect(lineOf(text, 'Password')).toContain('type=password');
+      expect(text).not.toContain('secret');
+    }, 10000);
+  });
 });

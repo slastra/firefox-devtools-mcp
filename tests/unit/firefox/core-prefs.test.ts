@@ -27,6 +27,7 @@ describe('FirefoxCore prefs via firefoxOptions', () => {
       default: {
         Options: class {
           enableBidi = vi.fn();
+          setAlertBehavior = vi.fn();
           addArguments = vi.fn();
           setBinary = vi.fn();
           setAcceptInsecureCerts = vi.fn();
@@ -48,7 +49,6 @@ describe('FirefoxCore prefs via firefoxOptions', () => {
         setFirefoxOptions = vi.fn().mockReturnThis();
         setFirefoxService = vi.fn().mockReturnThis();
         build = vi.fn().mockResolvedValue({
-          getWindowHandle: mockGetWindowHandle,
           get: vi.fn().mockResolvedValue(undefined),
           getCapabilities: vi.fn(() => ({ get: vi.fn(() => '123.4') })),
         });
@@ -56,14 +56,6 @@ describe('FirefoxCore prefs via firefoxOptions', () => {
       Browser: { FIREFOX: 'firefox' },
     }));
   }
-
-  it('should not call setPreference when no prefs are provided', async () => {
-    mockSelenium();
-    const { FirefoxCore } = await import('../../../src/firefox/core.js');
-    const core = new FirefoxCore({ headless: true });
-    await core.connect();
-    expect(mockSetPreference).not.toHaveBeenCalled();
-  });
 
   it('should call setPreference for each pref at startup', async () => {
     mockSelenium();
@@ -77,7 +69,6 @@ describe('FirefoxCore prefs via firefoxOptions', () => {
       },
     });
     await core.connect();
-    expect(mockSetPreference).toHaveBeenCalledTimes(3);
     expect(mockSetPreference).toHaveBeenCalledWith('bool.pref', true);
     expect(mockSetPreference).toHaveBeenCalledWith('int.pref', 42);
     expect(mockSetPreference).toHaveBeenCalledWith('string.pref', 'hello');

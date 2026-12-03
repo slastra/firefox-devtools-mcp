@@ -13,6 +13,13 @@ import { logDebug } from '../../utils/logger.js';
 const RESOLVE_SCRIPT = '(el) => window.__resolveUid ? window.__resolveUid(el) : null';
 const SELECTOR_SCRIPT = '(el) => window.__uidToSelector ? window.__uidToSelector(el) : null';
 const CLEAR_SCRIPT = 'if (window.__clearUidRegistry) { window.__clearUidRegistry(); }';
+const WINDOW_SCRIPT = '(uid) => window.__resolveUid?.(uid)?.ownerDocument.defaultView ?? null';
+
+export interface ResolvedElement {
+  /** Browsing context of the document that holds the element */
+  context: BrowsingContext.BrowsingContext;
+  element: Script.SharedReference;
+}
 
 /**
  * UID Resolver class
@@ -73,6 +80,27 @@ export class UidResolver {
 
     logDebug(`Resolved element for UID: ${uid}`);
     return { sharedId: element.sharedId };
+  }
+
+  /**
+   * Resolve UID to its element together with the browsing context that owns it. A node from a
+   * same-origin iframe can only be used in the context of that iframe.
+   */
+  async resolveUidToContextElement(
+    context: BrowsingContext.BrowsingContext,
+    uid: string
+  ): Promise<ResolvedElement> {
+    const element = await this.resolveUidToElement(context, uid);
+    const win = await this.bidi.callFunctionRaw(
+      context,
+      WINDOW_SCRIPT,
+      [nativeToLocalValue(uid)],
+      SNAPSHOT_MANAGER_SANDBOX
+    );
+    if (win?.type !== 'window') {
+      throw new Error(notFoundMessage(uid));
+    }
+    return { context: win.value.context, element };
   }
 }
 

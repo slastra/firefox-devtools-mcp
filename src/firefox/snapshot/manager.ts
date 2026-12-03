@@ -3,7 +3,7 @@
  * Handles snapshot creation using bundled injected script
  */
 
-import { BrowsingContext, Script } from 'webdriver-bidi-protocol';
+import { BrowsingContext } from 'webdriver-bidi-protocol';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,7 @@ import type {
   FindResult,
 } from './types.js';
 import { formatSnapshotTree } from './formatter.js';
-import { UidResolver } from './resolver.js';
+import { UidResolver, type ResolvedElement } from './resolver.js';
 
 export const SNAPSHOT_MANAGER_SANDBOX = 'snapshot-manager';
 
@@ -202,13 +202,13 @@ export class SnapshotManager {
   }
 
   /**
-   * Resolve UID to the WebElement it was assigned to
+   * Resolve UID to its element and the browsing context of the frame that holds it
    */
-  async resolveUidToElement(
+  async resolveUidToContextElement(
     context: BrowsingContext.BrowsingContext,
     uid: string
-  ): Promise<Script.SharedReference> {
-    return await this.resolver.resolveUidToElement(context, uid);
+  ): Promise<ResolvedElement> {
+    return await this.resolver.resolveUidToContextElement(context, uid);
   }
 
   /**

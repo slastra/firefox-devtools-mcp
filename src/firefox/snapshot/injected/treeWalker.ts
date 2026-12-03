@@ -3,7 +3,7 @@
  */
 
 import type { SnapshotNode } from '../types.js';
-import { composedChildren, isRelevant, isVisible } from './elementCollector.js';
+import { getFlatTreeChildren, isRelevant, isVisible } from './elementCollector.js';
 import {
   getElementName,
   getTextContent,
@@ -124,14 +124,16 @@ export function walkTree(
             iframeResult.node.isIframe = true;
             iframeResult.node.frameSrc = iframe.src;
             childResults.push(iframeResult.node);
+          } else {
+            childResults.push(...iframeResult.relevantChildren);
           }
         }
       } catch {
         // Cross-origin error - will be handled when creating node
       }
     } else {
-      // Walk regular children, and those of an open shadow root
-      const children = composedChildren(el);
+      // Walk regular children
+      const children = getFlatTreeChildren(el);
       for (let i = 0; i < children.length; i++) {
         if (nodeCount >= MAX_NODES) {
           truncated = true;
@@ -189,9 +191,9 @@ export function walkTree(
       ...(idAttr && { id: idAttr }),
       ...(roleAttr && { role: roleAttr }),
       ...(nameAttr && { name: nameAttr }),
-      ...(valueAttr && { value: valueAttr }),
       ...(formState.type && { type: formState.type }),
       ...(formState.checked !== undefined && { checked: formState.checked }),
+      ...(valueAttr && { value: valueAttr }),
       ...(formState.disabled && { disabled: true }),
       ...(formState.readonly && !formState.disabled && { readonly: true }),
       ...(hrefAttr && { href: hrefAttr }),

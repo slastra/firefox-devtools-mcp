@@ -58,17 +58,8 @@ export function composedContains(ancestor: Element, el: Element): boolean {
 }
 
 /**
- * The children to walk: an open shadow root's first, as that is what the host renders, then the
- * light DOM ones
- */
-export function composedChildren(el: Element): Element[] {
-  const children = Array.from(el.children);
-  return el.shadowRoot ? Array.from(el.shadowRoot.children).concat(children) : children;
-}
-
-/**
  * Check if element is visible
- * Checks current element and all ancestors up to documentElement, through shadow hosts
+ * Checks current element and all ancestors up to documentElement
  */
 export function isVisible(el: Element): boolean {
   if (el?.nodeType !== Node.ELEMENT_NODE) {
@@ -93,10 +84,47 @@ export function isVisible(el: Element): boolean {
     } catch {
       return false;
     }
-    current = composedParent(current);
+    // A slotted element is rendered at its slot, so the slot's ancestors decide whether it shows
+    current =
+      current.assignedSlot ??
+      current.parentElement ??
+      (current.getRootNode() as ShadowRoot).host ??
+      null;
   }
 
   return true;
+}
+
+/**
+ * Child nodes of an element in the flat tree, which is what gets rendered: a shadow host shows its
+ * shadow root, and a slot shows its assigned nodes or, if there are none, its fallback content.
+ * Slots are display: contents by default, so their nodes take their place.
+ */
+export function getFlatTreeChildNodes(el: Element): Node[] {
+  const nodes: Node[] = [];
+  const addNodes = (childNodes: ArrayLike<Node>) => {
+    for (let i = 0; i < childNodes.length; i++) {
+      const node = childNodes[i]!;
+      // A slot outside a shadow tree is an ordinary element that renders its children
+      if ((node as Element).localName !== 'slot' || !(node.getRootNode() as ShadowRoot).host) {
+        nodes.push(node);
+      } else if (window.getComputedStyle(node as Element).display !== 'none') {
+        const assigned = (node as HTMLSlotElement).assignedNodes();
+        addNodes(assigned.length > 0 ? assigned : node.childNodes);
+      }
+    }
+  };
+  addNodes((el.shadowRoot ?? el).childNodes);
+  return nodes;
+}
+
+/**
+ * Child elements of an element in the flat tree
+ */
+export function getFlatTreeChildren(el: Element): Element[] {
+  return getFlatTreeChildNodes(el).filter(
+    (node): node is Element => node.nodeType === Node.ELEMENT_NODE
+  );
 }
 
 /**
@@ -104,9 +132,8 @@ export function isVisible(el: Element): boolean {
  */
 function getDirectTextContent(el: Element): string {
   let text = '';
-  for (let i = 0; i < el.childNodes.length; i++) {
-    const node = el.childNodes[i];
-    if (node?.nodeType === Node.TEXT_NODE) {
+  for (const node of getFlatTreeChildNodes(el)) {
+    if (node.nodeType === Node.TEXT_NODE) {
       text += node.textContent || '';
     }
   }
@@ -117,14 +144,10 @@ function getDirectTextContent(el: Element): string {
  * Check if element has interactive descendants
  */
 function hasInteractiveDescendant(el: Element): boolean {
-  const children = composedChildren(el);
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (child) {
-      const tag = child.tagName.toLowerCase();
-      if (INTERACTIVE_TAGS.indexOf(tag) !== -1 || child.hasAttribute('role')) {
-        return true;
-      }
+  for (const child of getFlatTreeChildren(el)) {
+    const tag = child.tagName.toLowerCase();
+    if (INTERACTIVE_TAGS.indexOf(tag) !== -1 || child.hasAttribute('role')) {
+      return true;
     }
   }
   return false;

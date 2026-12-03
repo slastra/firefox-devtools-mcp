@@ -14,7 +14,7 @@ the Mozilla-internal build; the public package drops both.
 | Module                    | Tools | slim | basic | developer | mozilla | all |
 | ------------------------- | ----- | ---- | ----- | --------- | ------- | --- |
 | `pages`                   | 6     | yes  | yes   | yes       | yes     | yes |
-| `snapshot`                | 4     | yes  | yes   | yes       | yes     | yes |
+| `snapshot`                | 5     | yes  | yes   | yes       | yes     | yes |
 | `input`                   | 10    | yes  | yes   | yes       | yes     | yes |
 | `network`                 | 3     | -    | -     | yes       | yes     | yes |
 | `console`                 | 2     | -    | -     | yes       | yes     | yes |
@@ -71,7 +71,7 @@ accepted paths.
 - [profiler](#profiler): Start, stop, and query the performance profiler.
 - [screencast](#screencast): Record screencasts of the page viewport (Firefox 154+).
 - [script](#script): Evaluate arbitrary JavaScript in the page context.
-- [debugging](#debugging): Inspect scripts and set logpoints (Firefox 153+).
+- [debugging](#debugging): Inspect scripts and set logpoints.
 - [prefs](#prefs): Get and set Firefox preferences.
 - [privileged](#privileged): Access privileged ("chrome") browsing contexts.
 - [bidi](#bidi): Send raw WebDriver BiDi commands.
@@ -135,7 +135,7 @@ Parameters:
 - `selector` (string, optional) - CSS selector; the text of the first matching element only (a card, an article, a table)
 - `uid` (string, optional) - Element UID from take_snapshot or find_elements; the text of that element only
 - `maxLength` (number, optional) - Max characters to return inline (default: 20000). Ignored when saveTo is used.
-- `saveTo` (boolean | string, optional) - Save the full untruncated text to a file instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the full untruncated text to a file instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved text to return inline as a preview when saveTo is used. Omit for no preview.
 - `query` (string, optional) - Words or a question to look for. The text is cut into numbered chunks along its headings, and the chunks that match best are returned with their section titles, best first.
 - `topK` (number, optional) - How many chunks query returns (default: 5, max: 20)
@@ -159,7 +159,7 @@ Parameters:
 - `maxDepth` (number, optional) - Max tree depth
 - `includeAll` (boolean, optional) - Include all visible elements without relevance filtering. Useful for Vue/Livewire apps (default: false)
 - `selector` (string, optional) - CSS selector to scope snapshot to specific element (e.g., "#app")
-- `saveTo` (boolean | string, optional) - Save the complete snapshot text to a file (ignores maxLines) instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the complete snapshot text to a file (ignores maxLines) instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.
 - `diff` (boolean, optional) - Return only the nodes added, removed or changed since the previous snapshot of this tab taken with the same options, such as after a click or a scroll that loaded more. Falls back to a full snapshot when there is none or the page was replaced. Ignored with saveTo.
 
@@ -187,6 +187,19 @@ Resolve UID to CSS selector. Fails if the element is gone.
 Parameters:
 
 - `uid` (string, required) - UID from snapshot
+
+### `wait_for`
+
+_Read-only._
+
+Wait until text or an element matching a CSS selector is visible, or with gone until it disappears. Also searches open shadow roots and same-origin iframes.
+
+Parameters:
+
+- `text` (string, optional) - Visible text to wait for
+- `selector` (string, optional) - CSS selector to wait for
+- `gone` (boolean, optional) - Wait until it disappears (default: false)
+- `timeout` (number, optional) - Timeout in ms (default: 5000, max: 30000)
 
 ### `clear_snapshot`
 
@@ -238,12 +251,12 @@ Parameters:
 
 ### `fill_by_uid`
 
-Fill text input/textarea by UID.
+Fill text input/textarea or pick a select option by UID.
 
 Parameters:
 
 - `uid` (string, required) - Input element UID from snapshot
-- `value` (string, required) - Text to fill
+- `value` (string, required) - Text to fill, or the value or visible text of the option to select
 
 ### `drag_by_uid_to_uid`
 
@@ -282,7 +295,7 @@ Parameters:
 
 ### `type_text`
 
-Type text key by key into the focused element, optionally followed by a key such as Enter. Use fill_by_uid to set the value of a known input; use this for elements that only react to real typing, such as autocomplete fields and rich text editors.
+Type text key by key into the focused element, optionally followed by a key such as Enter. Use fill_by_uid to set the value of a known input; use this for elements that only react to real typing, such as autocomplete fields and rich text editors. Reports the element that has focus afterwards, with its value.
 
 Parameters:
 
@@ -314,7 +327,7 @@ Parameters:
 - `sortBy` (`timestamp` | `duration` | `status`, optional) - Sort field (default: timestamp)
 - `detail` (`summary` | `min` | `full`, optional) - Detail level (default: summary)
 - `format` (`text` | `json`, optional) - Output format (default: text)
-- `saveTo` (boolean | string, optional) - Save matching requests to a file as JSON instead of returning them inline. Saves full untruncated headers by default; pass detail=summary or min for a lean form, or an explicit limit to cap how many are saved (default: all matching). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save matching requests to a file as JSON instead of returning them inline. Saves full untruncated headers by default; pass detail=summary or min for a lean form, or an explicit limit to cap how many are saved (default: all matching). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.
 
 ### `get_network_request`
@@ -328,7 +341,7 @@ Parameters:
 - `id` (string, optional) - Request ID from list_network_requests
 - `url` (string, optional) - URL fallback (may match multiple)
 - `format` (`text` | `json`, optional) - Output format (default: text)
-- `saveTo` (boolean | string, optional) - Save the request details with full untruncated headers and bodies to a file as JSON instead of returning them inline (binary bodies are stored base64-encoded). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the request details with full untruncated headers and bodies to a file as JSON instead of returning them inline (binary bodies are stored base64-encoded). Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.
 
 ### `set_network_cache`
@@ -358,7 +371,7 @@ Parameters:
 - `textContains` (string, optional) - Text filter (case-insensitive)
 - `source` (string, optional) - Filter by source
 - `format` (`text` | `json`, optional) - Output format (default: text)
-- `saveTo` (boolean | string, optional) - Save matching messages to a file in full (untruncated) instead of returning them inline. Saves all matching messages by default; pass an explicit limit to cap how many are saved. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save matching messages to a file in full (untruncated) instead of returning them inline. Saves all matching messages by default; pass an explicit limit to cap how many are saved. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved output to return inline as a preview when saveTo is used. Omit for no preview.
 
 ### `clear_console_messages`
@@ -380,7 +393,7 @@ Capture viewport screenshot as base64 PNG. Set fullPage for the whole scrollable
 Parameters:
 
 - `fullPage` (boolean, optional) - Capture the whole scrollable document (default: false)
-- `saveTo` (boolean | string, optional) - Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `maxWidth` (number, optional) - Scale the image down so it is at most this many pixels wide (aspect kept). A confirm-by-looking capture of a wide page rarely needs more than 1000. FIREFOX_MCP_SCREENSHOT_MAX_WIDTH sets a default; 0 asks for full size.
 
 ### `screenshot_by_uid`
@@ -392,7 +405,7 @@ Capture element screenshot by UID as base64 PNG.
 Parameters:
 
 - `uid` (string, required) - Element UID from snapshot
-- `saveTo` (boolean | string, optional) - Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the screenshot to a file instead of returning it as image data in the response. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `maxWidth` (number, optional) - Scale the image down so it is at most this many pixels wide (aspect kept). A confirm-by-looking capture of a wide page rarely needs more than 1000. FIREFOX_MCP_SCREENSHOT_MAX_WIDTH sets a default; 0 asks for full size.
 
 ## print
@@ -409,7 +422,7 @@ Parameters:
 
 - `landscape` (boolean, optional) - Use landscape orientation (default: false)
 - `background` (boolean, optional) - Print background colors and images (default: false)
-- `saveTo` (boolean | string, optional) - Where to save the PDF. Pass a file path, an existing directory (generated file inside), or true or omit it (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Where to save the PDF. Pass a file path, an existing directory (generated file inside), or true or omit it (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 
 ## downloads
 
@@ -441,7 +454,7 @@ Control how downloads are handled: allow (save to a destination folder), deny (c
 Parameters:
 
 - `behavior` (`allowed` | `denied` | `default`, required) - 'allowed' saves downloads to `downloadFolder`, 'denied' cancels them, 'default' resets to the browser default
-- `downloadFolder` (string, optional) - Path to the folder where downloads should be stored, created if missing. Only used for behavior='allowed', where it defaults to ~/.firefox-devtools-mcp/output/downloads. Relative paths resolve against the current working directory.
+- `downloadFolder` (string, optional) - Path to the folder where downloads should be stored, created if missing. Only used for behavior='allowed', where it defaults to ~/.firefox-mcp/output/downloads. Relative paths resolve against the current working directory.
 
 ## utilities
 
@@ -630,19 +643,19 @@ Run a JS function in the page and return its result. Prefer this for targeted re
 Parameters:
 
 - `function` (string, required) - JS function string, e.g. () => document.title
-- `args` (array of object, optional) - UIDs to pass as function arguments
+- `args` (array of object, optional) - UIDs to pass as function arguments, all from the same frame. With UIDs from an iframe, the function runs in that iframe.
 - `timeout` (number, optional) - Timeout in ms (default: 5000, max: 300000)
 - `sandbox` (string, optional) - Evaluate in an isolated sandbox realm with this name instead of the page realm. The sandbox shares the page DOM and keeps the native built-ins even where the page overrode them. Page-defined globals and expandos are invisible from the sandbox, and vice-versa. The same name reuses the same sandbox across calls; omit to evaluate in the page realm.
-- `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved result to return inline as a preview when saveTo is used. Omit for no preview.
 
 ## debugging
 
-Inspect scripts and set logpoints (Firefox 153+).
+Inspect scripts and set logpoints.
 
 ### `enable_debugger`
 
-Enable the JS debugger for the current page. Required before set_logpoint works. Requires Firefox 153+.
+Enable the JS debugger for the current page. Required before set_logpoint works.
 
 No parameters.
 
@@ -732,7 +745,7 @@ No parameters.
 
 ### `select_privileged_context`
 
-Select a privileged browsing context by ID and set WebDriver Classic context to "chrome" . Requires MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 env var.
+Select a privileged browsing context by ID. Requires MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 env var.
 
 Parameters:
 
@@ -746,7 +759,7 @@ Parameters:
 
 - `function` (string, required) - JS function string, e.g. () => Services.prefs.getBoolPref("foo")
 - `context` (string, required) - Privileged browsing context ID from list_privileged_contexts
-- `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved result to return inline as a preview when saveTo is used. Omit for no preview.
 
 ## bidi
@@ -763,5 +776,5 @@ Parameters:
 
 - `method` (string, required) - BiDi command name, e.g. browsingContext.getTree
 - `params` (object, optional) - Command parameters (default: {})
-- `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.
+- `saveTo` (boolean | string, optional) - Save the result to a file as JSON instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.
 - `preview` (number, optional) - Number of characters of the saved result to return inline as a preview when saveTo is used. Omit for no preview.

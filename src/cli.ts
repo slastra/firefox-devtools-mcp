@@ -1,5 +1,5 @@
 /**
- * CLI argument parsing for Firefox DevTools MCP server
+ * CLI argument parsing for Firefox MCP server
  */
 
 import type { Options as YargsOptions } from 'yargs';
@@ -93,7 +93,7 @@ export const cliOptions = {
   autoProfile: {
     type: 'boolean',
     description:
-      'Automatically use a persistent profile stored in ~/.firefox-devtools-mcp/. ' +
+      'Automatically use a persistent profile stored in ~/.firefox-mcp/. ' +
       'When --firefox-path is set, the profile is scoped to that binary so different ' +
       'Firefox builds stay isolated.',
     default: (process.env.AUTO_PROFILE ?? 'false') === 'true',
@@ -101,7 +101,7 @@ export const cliOptions = {
   firefoxArg: {
     type: 'array',
     description:
-      'Additional arguments for Firefox. Only applies when Firefox is launched by firefox-devtools-mcp.',
+      'Additional arguments for Firefox. Only applies when Firefox is launched by firefox-mcp.',
   },
   startUrl: {
     type: 'string',
@@ -150,7 +150,7 @@ export const cliOptions = {
   outputFile: {
     type: 'string',
     description:
-      'Path to file where Firefox output (stdout/stderr) will be written. If not specified, output is written to ~/.firefox-devtools-mcp/output/',
+      'Path to file where Firefox output (stdout/stderr) will be written. If not specified, output is written to ~/.firefox-mcp/output/',
   },
   pref: {
     type: 'array',
@@ -208,8 +208,7 @@ export const cliOptions = {
   },
   enableScript: {
     type: 'boolean',
-    description:
-      'Deprecated: use --tools/--tool-preset. Enable the script and debugging tools (Firefox 153+ required).',
+    description: 'Deprecated: use --tools/--tool-preset. Enable the script and debugging tools.',
     default: (process.env.ENABLE_SCRIPT ?? 'false') === 'true',
   },
   enablePrivilegedContext: {
@@ -221,7 +220,7 @@ export const cliOptions = {
   unrestrictedSavePaths: {
     type: 'boolean',
     description:
-      'Allow tools that save files (e.g. screenshots, snapshots, network/console output) to write to arbitrary locations. By default, relative save paths resolve against the current working directory and absolute save paths are restricted to ~/.firefox-devtools-mcp; this flag lifts both restrictions. Use with caution.',
+      'Allow tools that save files (e.g. screenshots, snapshots, network/console output) to write to arbitrary locations. By default, relative save paths resolve against the current working directory and absolute save paths are restricted to ~/.firefox-mcp; this flag lifts both restrictions. Use with caution.',
     default: (process.env.UNRESTRICTED_SAVE_PATHS ?? 'false') === 'true',
   },
   disableNetworkBodyCollection: {
@@ -237,7 +236,7 @@ export function parseArguments(version: string, argv = process.argv, includePriv
   const { enablePrivilegedContext: _, ...rest } = cliOptions;
   const options = includePrivileged ? cliOptions : rest;
   const yargsInstance = yargs(hideBin(argv))
-    .scriptName('npx firefox-devtools-mcp@latest')
+    .scriptName('npx @mozilla/firefox-mcp@latest')
     .options(options)
     .example([
       [

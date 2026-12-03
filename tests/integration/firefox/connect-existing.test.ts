@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FirefoxCore } from '@/firefox/core.js';
@@ -21,7 +21,7 @@ describe('Connect Existing Integration Tests', () => {
   beforeAll(async () => {
     // This launched Firefox already holds a WebDriver session.
     firefox = await createTestFirefox();
-    const capabilities = await firefox.getDriver().getCapabilities();
+    const capabilities = firefox.getCapabilities();
     const profile = capabilities.get('moz:profile') as string;
     marionettePort = Number(readFileSync(join(profile, 'MarionetteActivePort'), 'utf-8').trim());
   });
@@ -59,7 +59,7 @@ function findFirefoxBinary(): string {
   return 'firefox';
 }
 
-describe('Connect Existing Viewport Tests', () => {
+describe('Connect Existing Viewport and Dialog Tests', () => {
   let firefoxProcess: ChildProcess | undefined;
   let profile: string;
   let marionettePort: number;
@@ -79,7 +79,7 @@ describe('Connect Existing Viewport Tests', () => {
         '0',
         fixtureUrl('simple.html'),
       ],
-      { stdio: 'ignore' }
+      { stdio: 'ignore', env: { ...process.env, MOZ_DISABLE_UPDATE_PROCESSING: '1' } }
     );
     const portFile = join(profile, 'MarionetteActivePort');
     await waitFor(
@@ -93,6 +93,37 @@ describe('Connect Existing Viewport Tests', () => {
     firefoxProcess?.kill('SIGKILL');
     removeDir(profile);
   });
+
+  it('should find the port in the legacy instances folder', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'connect-existing-home-'));
+    const instances = join(home, '.firefox-devtools-mcp', 'instances');
+    mkdirSync(instances, { recursive: true });
+    // Migrated data root, while Firefox still writes to the legacy one.
+    mkdirSync(join(home, '.firefox-mcp'));
+    writeFileSync(join(instances, `${firefoxProcess!.pid}.port`), String(marionettePort));
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = process.env.USERPROFILE = home;
+    try {
+      const firefox = await createTestFirefox({
+        connectExisting: true,
+        lookupMarionettePort: true,
+      });
+      try {
+        expect(await firefox.evaluate('location.href')).toContain('simple.html');
+      } finally {
+        await closeFirefox(firefox);
+      }
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+      removeDir(home);
+    }
+  }, 60000);
 
   it('should reset the viewport when the session closes', async () => {
     const first = await createTestFirefox({ connectExisting: true, marionettePort });
@@ -112,4 +143,37 @@ describe('Connect Existing Viewport Tests', () => {
       await closeFirefox(second);
     }
   }, 60000);
+
+  it('should select the visible tab', async () => {
+    const first = await createTestFirefox({ connectExisting: true, marionettePort });
+    try {
+      await first.createNewPage(fixtureUrl('form.html'));
+    } finally {
+      await closeFirefox(first);
+    }
+
+    const second = await createTestFirefox({ connectExisting: true, marionettePort });
+    try {
+      expect(await second.evaluate('location.href')).toContain('form.html');
+      await second.refreshTabs();
+      expect(second.getSelectedTabIdx()).toBe(1);
+      await second.closeTab(1);
+    } finally {
+      await closeFirefox(second);
+    }
+  }, 60000);
+
+  it('should keep a prompt open until it is accepted', async () => {
+    const firefox = await createTestFirefox({ connectExisting: true, marionettePort });
+
+    await firefox.evaluate(
+      'window.result = "pending"; setTimeout(() => { window.result = prompt("foo"); });'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await firefox.evaluate('window.result')).toBe('pending');
+
+    await firefox.acceptDialog('bar');
+    await waitFor(async () => (await firefox.evaluate('window.result')) !== 'pending');
+    expect(await firefox.evaluate('window.result')).toBe('bar');
+  });
 });

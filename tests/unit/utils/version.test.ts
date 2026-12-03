@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { compareVersions } from '../../../src/utils/version.js';
+import { assertSupportedFirefoxVersion, compareVersions } from '../../../src/utils/version.js';
 
 describe('Version helpers', () => {
   describe('compareVersions', () => {
@@ -28,6 +28,19 @@ describe('Version helpers', () => {
     it('should throw on unparseable version string', () => {
       expect(() => compareVersions('', '153.0')).toThrow('Unable to parse Firefox version');
       expect(() => compareVersions('153.0', '')).toThrow('Unable to parse Firefox version');
+    });
+  });
+
+  describe('assertSupportedFirefoxVersion', () => {
+    it('should throw for a version older than 153', () => {
+      expect(() => assertSupportedFirefoxVersion('152.0.1')).toThrow(
+        'Firefox 152.0.1 is not supported. Firefox MCP requires Firefox 153 or later.'
+      );
+    });
+    it('should accept 153 and later, or an unknown version', () => {
+      expect(() => assertSupportedFirefoxVersion('153.0esr')).not.toThrow();
+      expect(() => assertSupportedFirefoxVersion('161.0a1')).not.toThrow();
+      expect(() => assertSupportedFirefoxVersion(null)).not.toThrow();
     });
   });
 });

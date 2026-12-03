@@ -4,8 +4,10 @@
 
 import { Key } from 'selenium-webdriver';
 import type { BrowsingContext, Input, Script } from 'webdriver-bidi-protocol';
+import { nativeToLocalValue } from '../utils/local-value.js';
 import type { BiDiFacade } from './bidi';
 import { Cursor } from './cursor.js';
+import type { ResolvedElement } from './snapshot/resolver.js';
 
 /**
  * Key names accepted by press_key. Names are matched case-insensitively.
@@ -449,6 +451,75 @@ export interface FillOutcome {
   secret: boolean;
 }
 
+export interface FocusedElement {
+  /** Local name of the focused element, or "none" */
+  tag: string;
+  /** Current value, for elements that have one, such as inputs and textareas */
+  value?: string;
+}
+
+export interface WaitForOptions {
+  /** CSS selector of an element that has to be visible */
+  selector?: string | undefined;
+  /** Text that has to be visible */
+  text?: string | undefined;
+  /** Wait until it is no longer there instead */
+  gone?: boolean | undefined;
+  timeout?: number | undefined;
+}
+
+// Looks through the document, its open shadow roots and same-origin frames, like a snapshot does.
+const PRESENCE_SCRIPT = `(selector, text) => {
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll('*')) {
+      if (el.shadowRoot) {
+        roots.push(el.shadowRoot);
+      }
+      try {
+        if (el.contentDocument) {
+          roots.push(el.contentDocument);
+        }
+      } catch {}
+    }
+  }
+  if (selector) {
+    return roots.some((root) =>
+      [...root.querySelectorAll(selector)].some((el) => el.checkVisibility({ visibilityProperty: true }))
+    );
+  }
+  // An element with display: contents, like a slot, has no box for checkVisibility() to find, so
+  // it is shown as long as its parent in the flat tree is.
+  const isContents = (el) => getComputedStyle(el).display === 'contents';
+  const isShown = (el) =>
+    el.checkVisibility() ||
+    (isContents(el) && isShown(el.assignedSlot ?? el.parentElement ?? el.getRootNode().host));
+  // innerText leaves out hidden descendants, but not the text of an element that is hidden itself
+  const textOf = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.data;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return '';
+    }
+    if (node.checkVisibility()) {
+      return node.innerText;
+    }
+    if (!isContents(node)) {
+      return '';
+    }
+    const shown = node.localName === 'slot' ? node.assignedNodes({ flatten: true }) : node.childNodes;
+    return [...shown].map(textOf).join('');
+  };
+  const rootText = (root) => {
+    if (root.body) {
+      return textOf(root.body);
+    }
+    return isShown(root.host) ? [...root.childNodes].map(textOf).join('\\n') : '';
+  };
+  return roots.some((root) => rootText(root).includes(text));
+}`;
+
 export class DomInteractions {
   private cursor: Cursor;
 
@@ -457,7 +528,7 @@ export class DomInteractions {
     private resolveUid: (
       context: BrowsingContext.BrowsingContext,
       uid: string
-    ) => Promise<Script.SharedReference> = () => {
+    ) => Promise<ResolvedElement> = () => {
       throw new Error('Not implemented');
     }
   ) {
@@ -470,23 +541,20 @@ export class DomInteractions {
    */
   private async outcome(
     context: BrowsingContext.BrowsingContext,
+    frame: BrowsingContext.BrowsingContext,
     el: Script.SharedReference,
     changed = true
   ): Promise<ClickOutcome> {
+    let url = '';
     try {
-      const [url, attached] = await this.bidi.callFunction<[string, boolean]>(
-        context,
-        '(el) => [location.href, el.isConnected]',
-        [el]
-      );
+      url = await this.bidi.callFunction<string>(context, '() => location.href', []);
+    } catch {
+      // no page to ask
+    }
+    try {
+      const attached = await this.bidi.callFunction<boolean>(frame, '(el) => el.isConnected', [el]);
       return { url, attached, changed, opened: [] };
     } catch {
-      let url = '';
-      try {
-        url = await this.bidi.callFunction<string>(context, '() => location.href', []);
-      } catch {
-        // no page to ask
-      }
       return { url, attached: false, changed: true, opened: [] };
     }
   }
@@ -678,6 +746,51 @@ export class DomInteractions {
     });
   }
 
+  /**
+   * Wait until an element or text shows up, or with gone until it disappears. A page that
+   * navigates in the meantime is searched again once its new document is there, so a failed
+   * try only counts when it is the last one.
+   * @returns Milliseconds waited
+   */
+  async waitFor(
+    context: BrowsingContext.BrowsingContext,
+    options: WaitForOptions
+  ): Promise<number> {
+    const { selector, text, gone = false, timeout = 5000 } = options;
+    const started = Date.now();
+    for (;;) {
+      let present: boolean | undefined;
+      let failure: Error | undefined;
+      try {
+        present = await this.bidi.callFunction<boolean>(
+          context,
+          PRESENCE_SCRIPT,
+          [nativeToLocalValue(selector), nativeToLocalValue(text)],
+          'wait_for'
+        );
+      } catch (error) {
+        failure = error as Error;
+        if (/not a valid selector/.test(failure.message)) {
+          throw failure;
+        }
+      }
+      const waited = Date.now() - started;
+      if (present !== undefined && present !== gone) {
+        return waited;
+      }
+      if (waited >= timeout) {
+        if (failure) {
+          throw failure;
+        }
+        const target = selector ? `selector ${selector}` : `text "${text}"`;
+        throw new Error(
+          `${target} ${gone ? 'was still there' : 'did not appear'} after ${timeout} ms`
+        );
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
   // ============================================================================
   // UID-based input methods
   // ============================================================================
@@ -692,13 +805,15 @@ export class DomInteractions {
     dblClick = false,
     force = false
   ): Promise<ClickOutcome> {
-    const el = await this.resolveUid(context, uid);
-    await this.waitForVisible(context, el);
-    await this.cursor.moveTo(context, el);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
+    await this.waitForVisible(frame, el);
+    await this.cursor.moveTo(frame, el);
     // force activates the element itself: a pointer at its position would only reach the cover.
-    const point = force ? null : await this.hitPoint(context, el, uid);
+    const point = force ? null : await this.hitPoint(frame, el, uid);
     // Armed after every scroll the click itself needs, so only the page's response counts.
-    const armed = await this.armProbe(context);
+    // A click inside a frame can also change the page around it.
+    const watched = frame === context ? [frame] : [frame, context];
+    const armed = await Promise.all(watched.map((c) => this.armProbe(c)));
     const contextsBefore = await this.topLevelContexts();
     if (point) {
       const actions: Input.PointerSourceAction[] = [
@@ -710,10 +825,10 @@ export class DomInteractions {
         actions.push({ type: 'pointerDown', button: 0 });
         actions.push({ type: 'pointerUp', button: 0 });
       }
-      await this.sendPointerActions(context, actions);
+      await this.sendPointerActions(frame, actions);
     } else {
       await this.bidi.callFunction(
-        context,
+        frame,
         `(el, dbl) => {
           el.click();
           if (dbl) {
@@ -724,17 +839,19 @@ export class DomInteractions {
         [el, { type: 'boolean', value: dblClick }]
       );
     }
-    await this.settle(context, 200);
-    const seen = armed ? await this.readProbe(context) : null;
+    await this.settle(frame, 200);
+    const seen = await Promise.all(
+      watched.map((c, i) => (armed[i] ? this.readProbe(c) : Promise.resolve(null)))
+    );
     const opened = await this.openedSince(contextsBefore);
     // null (navigated, or no probe) reads as changed, and so does a new tab
-    const changed = seen !== false || opened.length > 0;
+    const changed = seen.some((s) => s !== false) || opened.length > 0;
     if (changed) {
-      await this.cursor.pulse(context);
+      await this.cursor.pulse(frame);
     } else {
-      await this.cursor.shake(context);
+      await this.cursor.shake(frame);
     }
-    return { ...(await this.outcome(context, el, changed)), opened };
+    return { ...(await this.outcome(context, frame, el, changed)), opened };
   }
 
   /**
@@ -751,22 +868,26 @@ export class DomInteractions {
       to?: 'top' | 'bottom' | undefined;
     }
   ): Promise<ScrollOutcome> {
-    const el = opts.uid ? await this.resolveUid(context, opts.uid) : null;
-    return await this.bidi.callFunction<ScrollOutcome>(context, SCROLL_SCRIPT, [
-      el ?? { type: 'null' },
-      { type: 'number', value: opts.x ?? 0 },
-      { type: 'number', value: opts.y ?? 0 },
-      opts.to ? { type: 'string', value: opts.to } : { type: 'null' },
-    ]);
+    const resolved = opts.uid ? await this.resolveUid(context, opts.uid) : null;
+    return await this.bidi.callFunction<ScrollOutcome>(
+      resolved?.context ?? context,
+      SCROLL_SCRIPT,
+      [
+        resolved?.element ?? { type: 'null' },
+        { type: 'number', value: opts.x ?? 0 },
+        { type: 'number', value: opts.y ?? 0 },
+        opts.to ? { type: 'string', value: opts.to } : { type: 'null' },
+      ]
+    );
   }
 
   /**
    * The rendered text of one element, as a person reads it.
    */
   async textByUid(context: BrowsingContext.BrowsingContext, uid: string): Promise<string> {
-    const el = await this.resolveUid(context, uid);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
     const text = await this.bidi.callFunction<string | null>(
-      context,
+      frame,
       '(el) => el.innerText ?? el.textContent',
       [el]
     );
@@ -781,12 +902,12 @@ export class DomInteractions {
     context: BrowsingContext.BrowsingContext,
     target: { uid?: string | undefined; selector?: string | undefined } = {}
   ): Promise<TextWithHeadings> {
-    const el = target.uid ? await this.resolveUid(context, target.uid) : null;
+    const resolved = target.uid ? await this.resolveUid(context, target.uid) : null;
     const out = await this.bidi.callFunction<TextWithHeadings & { error?: string }>(
-      context,
+      resolved?.context ?? context,
       TEXT_WITH_HEADINGS_SCRIPT,
       [
-        el ?? { type: 'null' },
+        resolved?.element ?? { type: 'null' },
         target.selector ? { type: 'string', value: target.selector } : { type: 'null' },
       ]
     );
@@ -807,9 +928,9 @@ export class DomInteractions {
     uid: string,
     checked: boolean
   ): Promise<CheckedOutcome> {
-    const el = await this.resolveUid(context, uid);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
     const read = async (): Promise<{ state: boolean | null; via: 'control' | 'label' }> =>
-      await this.bidi.callFunction(context, TOGGLE_STATE_SCRIPT, [el]);
+      await this.bidi.callFunction(frame, TOGGLE_STATE_SCRIPT, [el]);
     const before = await read();
     if (before.state === null) {
       throw new Error(`${uid} is not a checkbox, radio, switch, or a label for one`);
@@ -817,14 +938,14 @@ export class DomInteractions {
     if (before.state === checked) {
       return { before: before.state, after: before.state, via: before.via };
     }
-    const node = await this.bidi.callFunctionRaw(context, TOGGLE_TARGET_SCRIPT, [el]);
+    const node = await this.bidi.callFunctionRaw(frame, TOGGLE_TARGET_SCRIPT, [el]);
     const target: Script.SharedReference =
       node?.type === 'node' && node.sharedId ? { sharedId: node.sharedId } : el;
-    await this.waitForVisible(context, target, 2000);
-    await this.cursor.moveTo(context, target);
-    await this.pointerClick(context, target, uid);
-    await this.cursor.pulse(context);
-    await this.settle(context);
+    await this.waitForVisible(frame, target, 2000);
+    await this.cursor.moveTo(frame, target);
+    await this.pointerClick(frame, target, uid);
+    await this.cursor.pulse(frame);
+    await this.settle(frame);
     const after = await read();
     return { before: before.state, after: after.state ?? before.state, via: before.via };
   }
@@ -833,11 +954,64 @@ export class DomInteractions {
    * Hover over element by UID
    */
   async hoverByUid(context: BrowsingContext.BrowsingContext, uid: string): Promise<void> {
-    const el = await this.resolveUid(context, uid);
-    await this.waitForVisible(context, el);
-    await this.cursor.moveTo(context, el);
-    const { x, y } = await this.hitPoint(context, el, uid);
-    await this.sendPointerActions(context, [{ type: 'pointerMove', x, y }]);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
+    await this.waitForVisible(frame, el);
+    await this.cursor.moveTo(frame, el);
+    const { x, y } = await this.hitPoint(frame, el, uid);
+    await this.sendPointerActions(frame, [{ type: 'pointerMove', x, y }]);
+  }
+
+  /**
+   * Pick the option of a select by its value or visible text. Typing would only reach it through
+   * the browser's type-ahead, which ignores option values and does nothing when no text matches.
+   * @returns false if the element is not a select
+   */
+  private async selectOption(
+    context: BrowsingContext.BrowsingContext,
+    uid: string,
+    el: Script.SharedReference,
+    value: string
+  ): Promise<boolean> {
+    // :disabled also covers a select in a disabled fieldset and an option in a disabled optgroup.
+    const error = await this.bidi.callFunction<string | null>(
+      context,
+      `
+      (el, value) => {
+        if (el.nodeName !== 'SELECT') {
+          return null;
+        }
+        if (el.matches(':disabled')) {
+          return 'is disabled';
+        }
+        const options = [...el.options];
+        const option =
+          options.find((o) => o.value === value) ?? options.find((o) => o.label.trim() === value);
+        if (!option) {
+          const labels = options.map((o) => o.label.trim()).join(', ');
+          return 'has no option "' + value + '". Options: ' + labels;
+        }
+        if (option.matches(':disabled')) {
+          return 'option "' + value + '" is disabled';
+        }
+        if (options.some((o) => o.selected !== (o === option))) {
+          for (const o of options) {
+            o.selected = o === option;
+          }
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        return '';
+      }
+      `,
+      [el, nativeToLocalValue(value)]
+    );
+    if (error === null) {
+      return false;
+    }
+    if (error) {
+      throw new Error(`${uid} ${error}`);
+    }
+    return true;
   }
 
   /**
@@ -848,20 +1022,23 @@ export class DomInteractions {
     uid: string,
     value: string
   ): Promise<FillOutcome> {
-    const el = await this.resolveUid(context, uid);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
     // Typing into a control that holds no text, or one the page will not let
     // change, would clear its value or do nothing while reporting success.
-    const refusal = await this.bidi.callFunction<string | null>(context, FILL_REFUSAL_SCRIPT, [el]);
+    const refusal = await this.bidi.callFunction<string | null>(frame, FILL_REFUSAL_SCRIPT, [el]);
     if (refusal) {
       throw new Error(`${uid} ${refusal}; nothing was typed.`);
     }
-    await this.cursor.moveTo(context, el);
+    await this.cursor.moveTo(frame, el);
+    if (await this.selectOption(frame, uid, el, value)) {
+      return await this.readFilled(frame, el);
+    }
     // Select the old content after focusing and delete it with a key press,
     // instead of assigning the value directly: a page that writes its own value
     // back on focus (such as a controlled React input that re-renders) would
     // otherwise restore it, and the typed text would be appended to it.
     const hasContent = await this.bidi.callFunction<boolean>(
-      context,
+      frame,
       `
       (el) => {
         el.focus();
@@ -880,7 +1057,14 @@ export class DomInteractions {
     );
     const actions = hasContent ? comboKeyActions({ modifiers: [], key: Key.BACK_SPACE }) : [];
     actions.push(...textKeyActions(value));
-    await this.sendKeyActions(context, actions);
+    await this.sendKeyActions(frame, actions);
+    return await this.readFilled(frame, el);
+  }
+
+  private async readFilled(
+    context: BrowsingContext.BrowsingContext,
+    el: Script.SharedReference
+  ): Promise<FillOutcome> {
     try {
       return await this.bidi.callFunction<FillOutcome>(context, FILL_READBACK_SCRIPT, [el]);
     } catch {
@@ -898,13 +1082,16 @@ export class DomInteractions {
     fromUid: string,
     toUid: string
   ): Promise<void> {
-    const [sourceElement, targetElement] = await Promise.all([
+    const [source, target] = await Promise.all([
       this.resolveUid(context, fromUid),
       this.resolveUid(context, toUid),
     ]);
+    if (source.context !== target.context) {
+      throw new Error(`Cannot drag ${fromUid} to ${toUid}: the elements are in different frames`);
+    }
     // Use JS drag events fallback for compatibility (Actions DnD not used)
     await this.bidi.callFunction(
-      context,
+      source.context,
       `
       (src, tgt) => {
         function dispatch(type, target, dt) {
@@ -919,7 +1106,7 @@ export class DomInteractions {
         dispatch('dragend', src, dt);
       }
       `,
-      [sourceElement, targetElement]
+      [source.element, target.element]
     );
   }
 
@@ -946,9 +1133,9 @@ export class DomInteractions {
     uid: string,
     filePath: string
   ): Promise<void> {
-    const el = await this.resolveUid(context, uid);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
     const files = filePath.split('\n').filter((path) => path !== '');
-    await this.bidi.sendCommand('input.setFiles', { context, element: el, files });
+    await this.bidi.sendCommand('input.setFiles', { context: frame, element: el, files });
   }
 
   /**
@@ -996,20 +1183,49 @@ export class DomInteractions {
   }
 
   /**
+   * Describe the element that has keyboard focus in the given context, looking
+   * into open shadow roots and same-origin iframes. The value of password inputs
+   * is left out.
+   */
+  async getFocusedElement(context: BrowsingContext.BrowsingContext): Promise<FocusedElement> {
+    return await this.bidi.callFunction<FocusedElement>(
+      context,
+      `() => {
+        let el = document.activeElement;
+        while (el) {
+          const inner = el.shadowRoot?.activeElement ?? el.contentDocument?.activeElement;
+          if (!inner) {
+            break;
+          }
+          el = inner;
+        }
+        if (!el) {
+          return { tag: 'none' };
+        }
+        const hasValue = ['input', 'textarea', 'select'].includes(el.localName);
+        return hasValue && el.type !== 'password'
+          ? { tag: el.localName, value: el.value }
+          : { tag: el.localName };
+      }`,
+      []
+    );
+  }
+
+  /**
    * Focus the element for the provided uid. Throws if the element cannot be
    * focused.
    */
   private async focusByUid(context: BrowsingContext.BrowsingContext, uid: string): Promise<void> {
-    const el = await this.resolveUid(context, uid);
-    await this.waitForVisible(context, el, 5000);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
+    await this.waitForVisible(frame, el, 5000);
     const focused = await this.bidi.callFunction(
-      context,
+      frame,
       '(el) => { el.focus(); return el.getRootNode().activeElement === el; }',
       [el]
     );
     if (!focused) {
       throw new Error(
-        `pressKey: uid ${uid} cannot receive keyboard focus. Target a focusable element, or omit uid to send the key to the currently focused element.`
+        `uid ${uid} cannot receive keyboard focus. Target a focusable element, or omit uid to send keys to the currently focused element.`
       );
     }
   }
@@ -1083,13 +1299,13 @@ export class DomInteractions {
     context: BrowsingContext.BrowsingContext,
     uid: string
   ): Promise<string> {
-    const el = await this.resolveUid(context, uid);
-    await this.waitForVisible(context, el);
-    await this.scrollAndGetInViewCenterPoint(context, el);
+    const { context: frame, element: el } = await this.resolveUid(context, uid);
+    await this.waitForVisible(frame, el);
+    await this.scrollAndGetInViewCenterPoint(frame, el);
 
     // Take screenshot of element (WebDriver BiDi automatically crops to element bounds)
     const result = await this.bidi.sendCommand('browsingContext.captureScreenshot', {
-      context,
+      context: frame,
       format: { type: 'png' },
       clip: { type: 'element', element: el },
     });

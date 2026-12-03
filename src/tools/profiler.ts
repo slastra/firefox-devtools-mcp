@@ -40,10 +40,10 @@ export const profilerIsActiveTool = {
     type: 'object',
     properties: {},
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
-export const handleProfilerIsActive = defineToolHandler(
-  async (_args: unknown): Promise<McpToolResponse> => {
+export const handleProfilerIsActive = defineToolHandler<typeof profilerIsActiveTool>(
+  async (_args): Promise<McpToolResponse> => {
     const { getFirefox } = await import('../index.js');
     const firefox = await getFirefox();
     checkProfilerSupported(firefox);
@@ -51,7 +51,8 @@ export const handleProfilerIsActive = defineToolHandler(
     const result = await firefox.sendBiDiCommand('moz:profiler.isActive', {});
 
     return successResponse(`Profiler is ${result.active ? 'active' : 'inactive'}`);
-  }
+  },
+  false
 );
 
 // ============================================================================
@@ -99,18 +100,11 @@ export const profilerStartTool = {
       },
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
-export const handleProfilerStart = defineToolHandler(
-  async (args: unknown): Promise<McpToolResponse> => {
-    const { preset, entries, interval, features, threads, activeContext } = args as {
-      preset?: string;
-      entries?: number;
-      interval?: number;
-      features?: string[];
-      threads?: string[];
-      activeContext?: string;
-    };
+export const handleProfilerStart = defineToolHandler<typeof profilerStartTool>(
+  async (args): Promise<McpToolResponse> => {
+    const { preset, entries, interval, features, threads, activeContext } = args;
 
     const params: Record<string, unknown> = {};
 
@@ -144,7 +138,8 @@ export const handleProfilerStart = defineToolHandler(
     await firefox.sendBiDiCommand('moz:profiler.start', params);
 
     return successResponse('Profiler started');
-  }
+  },
+  false
 );
 
 // ============================================================================
@@ -168,11 +163,11 @@ export const profilerStopTool = {
       },
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
-export const handleProfilerStop = defineToolHandler(
-  async (args: unknown): Promise<McpToolResponse> => {
-    const { discard } = args as { discard?: boolean };
+export const handleProfilerStop = defineToolHandler<typeof profilerStopTool>(
+  async (args): Promise<McpToolResponse> => {
+    const { discard } = args;
 
     const params: Record<string, unknown> = {};
     if (discard !== undefined) {
@@ -189,12 +184,14 @@ export const handleProfilerStop = defineToolHandler(
       return successResponse(`Profile saved to: ${result.path}`);
     }
     return successResponse('Profiler stopped. No profile was saved.');
-  }
+  },
+  false
 );
 
 export const module = defineModule({
   name: 'profiler',
   description: 'Start, stop, and query the performance profiler.',
+  unavailableInRestrictedSession: true,
   tools: [
     [profilerIsActiveTool, handleProfilerIsActive],
     [profilerStartTool, handleProfilerStart],

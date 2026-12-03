@@ -1,8 +1,8 @@
-# Firefox DevTools MCP
+# Firefox MCP
 
-[![npm version](https://badge.fury.io/js/@mozilla%2Ffirefox-devtools-mcp.svg)](https://www.npmjs.com/package/@mozilla/firefox-devtools-mcp)
-[![CI](https://github.com/mozilla/firefox-devtools-mcp/workflows/CI/badge.svg)](https://github.com/mozilla/firefox-devtools-mcp/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/mozilla/firefox-devtools-mcp/branch/main/graph/badge.svg)](https://codecov.io/gh/mozilla/firefox-devtools-mcp)
+[![npm version](https://badge.fury.io/js/@mozilla%2Ffirefox-mcp.svg)](https://www.npmjs.com/package/@mozilla/firefox-mcp)
+[![CI](https://github.com/mozilla/firefox-mcp/workflows/CI/badge.svg)](https://github.com/mozilla/firefox-mcp/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/mozilla/firefox-mcp/branch/main/graph/badge.svg)](https://codecov.io/gh/mozilla/firefox-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE-MIT) [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE-APACHE)
 
 <a href="https://glama.ai/mcp/servers/@mozilla/firefox-devtools-mcp"><img src="https://glama.ai/mcp/servers/@mozilla/firefox-devtools-mcp/badge" height="223" alt="Glama"></a>
@@ -14,9 +14,11 @@ Model Context Protocol server that lets AI agents use Firefox. It has two main u
 
 It controls Firefox through WebDriver BiDi (via Selenium WebDriver) and works with Claude Code, Claude Desktop, Cursor, Cline and other MCP clients.
 
-Repository: https://github.com/mozilla/firefox-devtools-mcp
+Repository: https://github.com/mozilla/firefox-mcp
 
-> **Note**: This MCP server requires a local Firefox browser installation and cannot run on cloud hosting services like glama.ai. Use `npx @mozilla/firefox-devtools-mcp@latest` to run locally, or use Docker with the provided Dockerfile.
+Also published as `@mozilla/firefox-devtools-mcp` for existing setups.
+
+> **Note**: This MCP server requires a local Firefox browser installation and cannot run on cloud hosting services like glama.ai. Use `npx @mozilla/firefox-mcp@latest` to run locally, or use Docker with the provided Dockerfile.
 
 ## Security
 
@@ -31,7 +33,7 @@ See [SECURITY.md](SECURITY.md) for a full breakdown of risks and how to report v
 ## Requirements
 
 - Node.js ≥ 20.19.0
-- Firefox 100+ installed (auto‑detected, or pass `--firefox-path`)
+- Firefox 153+ installed (auto‑detected, or pass `--firefox-path`)
 
 ## Install and use with Claude Code or Codex (npx)
 
@@ -42,13 +44,13 @@ Recommended: use `npx` so you run the latest published version from npm.
 #### Claude Code
 
 ```bash
-claude mcp add firefox-devtools npx @mozilla/firefox-devtools-mcp@latest
+claude mcp add firefox npx @mozilla/firefox-mcp@latest
 
 # Headless + viewport via args
-claude mcp add firefox-devtools npx @mozilla/firefox-devtools-mcp@latest -- --headless --viewport 1280x720
+claude mcp add firefox npx @mozilla/firefox-mcp@latest -- --headless --viewport 1280x720
 
 # Or via environment variables
-claude mcp add firefox-devtools npx @mozilla/firefox-devtools-mcp@latest \
+claude mcp add firefox npx @mozilla/firefox-mcp@latest \
   --env START_URL=https://example.com \
   --env FIREFOX_HEADLESS=true
 ```
@@ -56,17 +58,17 @@ claude mcp add firefox-devtools npx @mozilla/firefox-devtools-mcp@latest \
 #### Codex
 
 ```bash
-codex mcp add firefox-devtools -- npx @mozilla/firefox-devtools-mcp@latest
+codex mcp add firefox -- npx @mozilla/firefox-mcp@latest
 
 # Headless + viewport via args
-codex mcp add firefox-devtools -- \
-  npx @mozilla/firefox-devtools-mcp@latest -- --headless --viewport 1280x720
+codex mcp add firefox -- \
+  npx @mozilla/firefox-mcp@latest -- --headless --viewport 1280x720
 
 # Or via environment variables
-codex mcp add firefox-devtools \
+codex mcp add firefox \
   --env START_URL=https://example.com \
   --env FIREFOX_HEADLESS=true \
-  -- npx @mozilla/firefox-devtools-mcp@latest
+  -- npx @mozilla/firefox-mcp@latest
 ```
 
 ### Option B — Edit the configuration file
@@ -78,9 +80,9 @@ Add to Claude Code’s mcp_settings.json:
 ```json
 {
   "mcpServers": {
-    "firefox-devtools": {
+    "firefox": {
       "command": "npx",
-      "args": ["-y", "@mozilla/firefox-devtools-mcp@latest", "--headless", "--viewport", "1280x720"],
+      "args": ["-y", "@mozilla/firefox-mcp@latest", "--headless", "--viewport", "1280x720"],
       "env": {
         "START_URL": "about:blank"
       }
@@ -94,11 +96,11 @@ Add to Claude Code’s mcp_settings.json:
 Add to ~/.codex/config.toml:
 
 ```toml
-[mcp_servers.firefox-devtools]
+[mcp_servers.firefox]
 command = "npx"
-args = ["-y", "@mozilla/firefox-devtools-mcp@latest", "--headless", "--viewport", "1280x720"]
+args = ["-y", "@mozilla/firefox-mcp@latest", "--headless", "--viewport", "1280x720"]
 
-[mcp_servers.firefox-devtools.env]
+[mcp_servers.firefox.env]
 START_URL = "about:blank"
 ```
 
@@ -112,7 +114,7 @@ npm run setup
 ## Try it with MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector npx @mozilla/firefox-devtools-mcp@latest --start-url https://example.com --headless
+npx @modelcontextprotocol/inspector npx @mozilla/firefox-mcp@latest --start-url https://example.com --headless
 ```
 
 Then call tools like:
@@ -130,7 +132,7 @@ You can pass flags or environment variables (names on the right):
 - `--firefox-path` — absolute path to Firefox binary
 - `--headless` — run without UI (`FIREFOX_HEADLESS=true`)
 - `--viewport 1280x720` — initial window size
-- `--profile-path` — use a specific Firefox profile. Firefox runs in a `firefox_devtools_mcp_profile` subfolder of that path, marked with a `.firefox-devtools-mcp` file; pointing `--profile-path` at a marked profile reuses it directly
+- `--profile-path` — use a specific Firefox profile. Firefox runs in a `firefox_mcp_profile` subfolder of that path, marked with a `.firefox-mcp` file; pointing `--profile-path` at a marked profile reuses it directly
 - `--firefox-arg` — extra Firefox arguments (repeatable)
 - `--start-url` — open this URL on start (`START_URL`)
 - `--accept-insecure-certs` — ignore TLS errors (`ACCEPT_INSECURE_CERTS=true`)
@@ -173,10 +175,10 @@ surface, and use `--tool-preset slim` or an explicit `--tools` list to drop it.
 
 ```bash
 # Use the developer preset (adds network, console, debugging and profiler tools)
-npx @mozilla/firefox-devtools-mcp --tool-preset developer
+npx @mozilla/firefox-mcp --tool-preset developer
 
 # Enable only the modules you need
-npx @mozilla/firefox-devtools-mcp --tools pages network console
+npx @mozilla/firefox-mcp --tools pages network console
 ```
 
 The `prefs` and `privileged` modules require `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` and are only
@@ -192,6 +194,7 @@ warning naming the modules it dropped.
 
 - remote.prefs.recommended=false. When Firefox runs in automation, it applies [RecommendedPreferences](https://searchfox.org/firefox-main/source/remote/shared/RecommendedPreferences.sys.mjs) that modify browser behavior for testing. Set remote.prefs.recommended to false to skip those and have a configuration closer to a regular Firefox instance.
 - remote.log.level=Trace. Enable verbose WebDriver protocol logs in Firefox. The MCP server will automatically pass the matching log level to geckodriver so both sides log at the same verbosity.
+- dom.confirm_repost.testing.always_accept=false. By default, the MCP server sets this preference to true, so Firefox resends POST data without asking when a page is reloaded or revisited. WebDriver BiDi cannot handle the "resend" prompt, so with false, the prompt blocks the tab until a user closes it. Note that the preference is not applied when using `--connect-existing`.
 - app.update.disabledForTesting=false. Allow Firefox to automatically download and apply updates. Note that updates may interrupt your session. Requires also setting remote.prefs.recommended=false.
 
 ### Firefox for Android
@@ -212,13 +215,13 @@ Use `--android-device` to automate Firefox running on an Android device. Require
 adb devices
 
 # Launch Firefox for Android on the single connected device
-npx @mozilla/firefox-devtools-mcp --android-device auto --android-wipe-app-data
+npx @mozilla/firefox-mcp --android-device auto --android-wipe-app-data
 
 # Target a specific device
-npx @mozilla/firefox-devtools-mcp --android-device <serial> --android-wipe-app-data
+npx @mozilla/firefox-mcp --android-device <serial> --android-wipe-app-data
 
 # Use Firefox Nightly instead
-npx @mozilla/firefox-devtools-mcp --android-device <serial> --android-package org.mozilla.fenix --android-wipe-app-data
+npx @mozilla/firefox-mcp --android-device <serial> --android-package org.mozilla.fenix --android-wipe-app-data
 ```
 
 Port forwarding between the host and device is handled automatically by geckodriver.
@@ -232,7 +235,7 @@ Use `--connect-existing` to automate your real browsing session, with cookies, l
 firefox --marionette --remote-debugging-port
 
 # Run the MCP server
-npx @mozilla/firefox-devtools-mcp --connect-existing --marionette-port 2828
+npx @mozilla/firefox-mcp --connect-existing --marionette-port 2828
 ```
 
 Both flags are required because the MCP uses both WebDriver Classic (`--marionette`) and WebDriver BiDi (`--remote-debugging-port`). If Firefox is only started with `--marionette`, the MCP server fails to connect and asks you to restart Firefox with both flags.
@@ -267,9 +270,9 @@ tools accept an optional `saveTo` parameter that writes the result to a file ins
 returning it inline. See [docs/tools.md](docs/tools.md#tools-that-accept-saveto) for the list.
 `saveTo` takes one of three forms:
 
-- a file path (relative to the current working directory, or absolute within `~/.firefox-devtools-mcp/output`; parent directories are created). Paths reaching a Firefox profile, or the files this server reads back, are refused
+- a file path (relative to the current working directory, or absolute within `~/.firefox-mcp/output`; parent directories are created). Paths reaching a Firefox profile, or the files this server reads back, are refused
 - an existing directory (a timestamped file is generated inside it)
-- `true` (a timestamped file is generated under `~/.firefox-devtools-mcp/output/`)
+- `true` (a timestamped file is generated under `~/.firefox-mcp/output/`)
 
 The response returns the path and byte size. The saved file always holds the full,
 untruncated data: the inline size safeguards (console message caps, network header
@@ -286,7 +289,7 @@ evaluate_script({ function: "() => performance.getEntries()", saveTo: true, prev
 ```
 
 By default, save paths are restricted: relative paths resolve against the current working
-directory, and absolute paths are only allowed within `~/.firefox-devtools-mcp`. Paths that
+directory, and absolute paths are only allowed within `~/.firefox-mcp`. Paths that
 escape these locations are rejected. Start the server with `--unrestricted-save-paths` to
 write to arbitrary locations, including absolute paths outside that directory.
 
@@ -312,14 +315,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more details on local development, te
 - Firefox not found: pass `--firefox-path "/Applications/Firefox.app/Contents/MacOS/firefox"` (macOS) or the correct path on your OS.
 - First run is slow: Selenium sets up the BiDi session; subsequent runs are faster.
 - Stale UIDs: a UID stays valid until its element is removed or the page navigates; take a fresh snapshot (`take_snapshot`) when a UID tool reports one is gone.
-- Windows 10: Error during discovery for MCP server 'firefox-devtools': MCP error -32000: Connection closed
+- Windows 10: Error during discovery for MCP server 'firefox': MCP error -32000: Connection closed
   - **Solution 1** Wrap with `cmd /c` ([details](https://github.com/modelcontextprotocol/servers/issues/1082#issuecomment-2791786310)):
 
     ```json
     "mcpServers": {
-      "firefox-devtools": {
+      "firefox": {
         "command": "cmd",
-        "args": ["/c", "npx", "-y", "@mozilla/firefox-devtools-mcp@latest"]
+        "args": ["/c", "npx", "-y", "@mozilla/firefox-mcp@latest"]
       }
     }
     ```
@@ -328,9 +331,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more details on local development, te
 
     ```json
     "mcpServers": {
-      "firefox-devtools": {
+      "firefox": {
         "command": "C:\\nvm4w\\nodejs\\npx.ps1",
-        "args": ["-y", "@mozilla/firefox-devtools-mcp@latest"]
+        "args": ["-y", "@mozilla/firefox-mcp@latest"]
       }
     }
     ```

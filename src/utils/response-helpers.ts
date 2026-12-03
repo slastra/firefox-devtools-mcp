@@ -22,6 +22,9 @@ export const TOKEN_LIMITS = {
   /** Maximum characters per console message text */
   MAX_CONSOLE_MESSAGE_CHARS: 2_000,
 
+  /** Maximum characters for the value of the focused element */
+  MAX_FOCUSED_VALUE_CHARS: 500,
+
   /** Maximum characters for network header values (per header) */
   MAX_HEADER_VALUE_CHARS: 500,
 

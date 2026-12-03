@@ -3,7 +3,7 @@
  * Require valid UIDs from take_snapshot
  */
 
-import { successResponse } from '../utils/response-helpers.js';
+import { successResponse, truncateText, TOKEN_LIMITS } from '../utils/response-helpers.js';
 import { handleUidError } from '../utils/uid-helpers.js';
 import { defineModule, defineToolHandler, type ToolDefinition } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
@@ -36,7 +36,7 @@ export const clickByUidTool = {
     },
     required: ['uid'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const setCheckedByUidTool = {
   name: 'set_checked_by_uid',
@@ -60,7 +60,7 @@ export const setCheckedByUidTool = {
     },
     required: ['uid', 'checked'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const scrollTool = {
   name: 'scroll',
@@ -92,7 +92,7 @@ export const scrollTool = {
       },
     },
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const hoverByUidTool = {
   name: 'hover_by_uid',
@@ -110,11 +110,11 @@ export const hoverByUidTool = {
     },
     required: ['uid'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const fillByUidTool = {
   name: 'fill_by_uid',
-  description: 'Fill text input/textarea by UID.',
+  description: 'Fill text input/textarea or pick a select option by UID.',
   annotations: {
     readOnlyHint: false,
   },
@@ -127,12 +127,12 @@ export const fillByUidTool = {
       },
       value: {
         type: 'string',
-        description: 'Text to fill',
+        description: 'Text to fill, or the value or visible text of the option to select',
       },
     },
     required: ['uid', 'value'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const dragByUidToUidTool = {
   name: 'drag_by_uid_to_uid',
@@ -154,7 +154,7 @@ export const dragByUidToUidTool = {
     },
     required: ['fromUid', 'toUid'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const fillFormByUidTool = {
   name: 'fill_form_by_uid',
@@ -186,7 +186,7 @@ export const fillFormByUidTool = {
     },
     required: ['elements'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const uploadFileByUidTool = {
   name: 'upload_file_by_uid',
@@ -208,7 +208,7 @@ export const uploadFileByUidTool = {
     },
     required: ['uid', 'filePath'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const pressKeyTool = {
   name: 'press_key',
@@ -233,12 +233,12 @@ export const pressKeyTool = {
     },
     required: ['key'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const typeTextTool = {
   name: 'type_text',
   description:
-    'Type text key by key into the focused element, optionally followed by a key such as Enter. Use fill_by_uid to set the value of a known input; use this for elements that only react to real typing, such as autocomplete fields and rich text editors.',
+    'Type text key by key into the focused element, optionally followed by a key such as Enter. Use fill_by_uid to set the value of a known input; use this for elements that only react to real typing, such as autocomplete fields and rich text editors. Reports the element that has focus afterwards, with its value.',
   annotations: {
     readOnlyHint: false,
   },
@@ -262,129 +262,124 @@ export const typeTextTool = {
     },
     required: ['text'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 // Handlers
-export const handleClickByUid = defineToolHandler(async function handleClickByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid, dblClick, force } = args as { uid: string; dblClick?: boolean; force?: boolean };
+export const handleClickByUid = defineToolHandler<typeof clickByUidTool>(
+  async function handleClickByUid(args): Promise<McpToolResponse> {
+    const { uid, dblClick, force } = args;
 
-  if (!uid || typeof uid !== 'string') {
-    throw new Error('uid parameter is required and must be a string');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    const outcome = await firefox.clickByUid(uid, dblClick, force);
-    let text = `${dblClick ? 'dblclick' : 'click'} ${uid}`;
-    if (outcome.url) {
-      text += ` → ${outcome.url}`;
+    if (!uid || typeof uid !== 'string') {
+      throw new Error('uid parameter is required and must be a string');
     }
-    if (outcome.opened.length > 0) {
-      await firefox.refreshTabs();
-      const tabs = firefox.getTabs();
-      const named = outcome.opened.map(({ context, url }) => {
-        const idx = tabs.findIndex((t) => t.actor === context);
-        return `${idx >= 0 ? `[${idx}] ` : ''}${url}`;
-      });
-      text += ` (opened ${named.length === 1 ? 'a new tab' : `${named.length} new tabs`}: ${named.join(', ')}; this tab stays selected, use select_page to switch)`;
-    } else if (!outcome.attached) {
-      text += ' (element no longer in the document)';
-    } else if (!outcome.changed) {
-      text +=
-        ' (nothing changed: no visible content, layout, URL, focus or scroll change followed the click)';
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      const outcome = await firefox.clickByUid(uid, dblClick, force);
+      let text = `${dblClick ? 'dblclick' : 'click'} ${uid}`;
+      if (outcome.url) {
+        text += ` → ${outcome.url}`;
+      }
+      if (outcome.opened.length > 0) {
+        await firefox.refreshTabs();
+        const tabs = firefox.getTabs();
+        const named = outcome.opened.map(({ context, url }) => {
+          const idx = tabs.findIndex((t) => t.actor === context);
+          return `${idx >= 0 ? `[${idx}] ` : ''}${url}`;
+        });
+        text += ` (opened ${named.length === 1 ? 'a new tab' : `${named.length} new tabs`}: ${named.join(', ')}; this tab stays selected, use select_page to switch)`;
+      } else if (!outcome.attached) {
+        text += ' (element no longer in the document)';
+      } else if (!outcome.changed) {
+        text +=
+          ' (nothing changed: no visible content, layout, URL, focus or scroll change followed the click)';
+      }
+      return successResponse(text);
+    } catch (error) {
+      throw handleUidError(error as Error, uid);
     }
-    return successResponse(text);
-  } catch (error) {
-    throw handleUidError(error as Error, uid);
   }
-});
+);
 
-export const handleScroll = defineToolHandler(async function handleScroll(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid, x, y, to } = (args ?? {}) as {
-    uid?: string;
-    x?: number;
-    y?: number;
-    to?: 'top' | 'bottom';
-  };
-  if (to !== undefined && to !== 'top' && to !== 'bottom') {
-    throw new Error("to must be 'top' or 'bottom'");
-  }
-  if (!uid && !to && !x && !y) {
-    throw new Error('Give y or x pixels, to: top|bottom, or a uid to bring into view');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    const r = await firefox.scroll({ uid, x, y, to });
-    const where = r.target === 'page' ? '' : ` in ${r.target}`;
-    const edge = r.atBottom ? ', at the bottom' : r.atTop ? ', at the top' : '';
-    return successResponse(
-      `scrolled${where} to y=${r.y}${r.x ? ` x=${r.x}` : ''} of ${r.height}${edge}`
-    );
-  } catch (error) {
-    throw uid ? handleUidError(error as Error, uid) : (error as Error);
-  }
-});
-
-export const handleSetCheckedByUid = defineToolHandler(async function handleSetCheckedByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid, checked } = args as { uid: string; checked: boolean };
-
-  if (!uid || typeof uid !== 'string') {
-    throw new Error('uid parameter is required and must be a string');
-  }
-  if (typeof checked !== 'boolean') {
-    throw new Error('checked parameter is required and must be a boolean');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    const r = await firefox.setCheckedByUid(uid, checked);
-    if (r.before === r.after && r.after === checked) {
-      return successResponse(`${uid} already ${checked ? 'checked' : 'unchecked'}`);
+export const handleScroll = defineToolHandler<typeof scrollTool>(
+  async function handleScroll(args): Promise<McpToolResponse> {
+    const { uid, x, y, to } = args;
+    if (to !== undefined && to !== 'top' && to !== 'bottom') {
+      throw new Error("to must be 'top' or 'bottom'");
     }
-    const via = r.via === 'label' ? ' via its label' : '';
-    if (r.after !== checked) {
+    if (!uid && !to && !x && !y) {
+      throw new Error('Give y or x pixels, to: top|bottom, or a uid to bring into view');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      const r = await firefox.scroll({ uid, x, y, to });
+      const where = r.target === 'page' ? '' : ` in ${r.target}`;
+      const edge = r.atBottom ? ', at the bottom' : r.atTop ? ', at the top' : '';
       return successResponse(
-        `${uid} clicked${via} but is still ${r.after ? 'checked' : 'unchecked'}; the page may have refused the change`
+        `scrolled${where} to y=${r.y}${r.x ? ` x=${r.x}` : ''} of ${r.height}${edge}`
       );
+    } catch (error) {
+      throw uid ? handleUidError(error as Error, uid) : (error as Error);
     }
-    return successResponse(`${uid} ${r.after ? 'checked' : 'unchecked'}${via}`);
-  } catch (error) {
-    throw handleUidError(error as Error, uid);
   }
-});
+);
 
-export const handleHoverByUid = defineToolHandler(async function handleHoverByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid } = args as { uid: string };
+export const handleSetCheckedByUid = defineToolHandler<typeof setCheckedByUidTool>(
+  async function handleSetCheckedByUid(args): Promise<McpToolResponse> {
+    const { uid, checked } = args;
 
-  if (!uid || typeof uid !== 'string') {
-    throw new Error('uid parameter is required and must be a string');
+    if (!uid || typeof uid !== 'string') {
+      throw new Error('uid parameter is required and must be a string');
+    }
+    if (typeof checked !== 'boolean') {
+      throw new Error('checked parameter is required and must be a boolean');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      const r = await firefox.setCheckedByUid(uid, checked);
+      if (r.before === r.after && r.after === checked) {
+        return successResponse(`${uid} already ${checked ? 'checked' : 'unchecked'}`);
+      }
+      const via = r.via === 'label' ? ' via its label' : '';
+      if (r.after !== checked) {
+        return successResponse(
+          `${uid} clicked${via} but is still ${r.after ? 'checked' : 'unchecked'}; the page may have refused the change`
+        );
+      }
+      return successResponse(`${uid} ${r.after ? 'checked' : 'unchecked'}${via}`);
+    } catch (error) {
+      throw handleUidError(error as Error, uid);
+    }
   }
+);
 
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
+export const handleHoverByUid = defineToolHandler<typeof hoverByUidTool>(
+  async function handleHoverByUid(args): Promise<McpToolResponse> {
+    const { uid } = args;
 
-  try {
-    await firefox.hoverByUid(uid);
-    return successResponse(`hover ${uid}`);
-  } catch (error) {
-    throw handleUidError(error as Error, uid);
+    if (!uid || typeof uid !== 'string') {
+      throw new Error('uid parameter is required and must be a string');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      await firefox.hoverByUid(uid);
+      return successResponse(`hover ${uid}`);
+    } catch (error) {
+      throw handleUidError(error as Error, uid);
+    }
   }
-});
+);
 
 // Masks, maxlength, typeahead and pages that reformat input can leave a field holding something
 // other than what was typed; say so instead of reporting a plain success.
@@ -403,200 +398,206 @@ export function describeFill(typed: string, outcome: FillOutcome): string {
   return ` (the field now reads ${JSON.stringify(shown)}, not what was typed)`;
 }
 
-export const handleFillByUid = defineToolHandler(async function handleFillByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid, value } = args as { uid: string; value: string };
+export const handleFillByUid = defineToolHandler<typeof fillByUidTool>(
+  async function handleFillByUid(args): Promise<McpToolResponse> {
+    const { uid, value } = args;
 
-  if (!uid || typeof uid !== 'string') {
-    throw new Error('uid parameter is required and must be a string');
-  }
-
-  if (value === undefined || typeof value !== 'string') {
-    throw new Error('value parameter is required and must be a string');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    const outcome = await firefox.fillByUid(uid, value);
-    return successResponse(`fill ${uid}${describeFill(value, outcome)}`);
-  } catch (error) {
-    throw handleUidError(error as Error, uid);
-  }
-});
-
-export const handleDragByUidToUid = defineToolHandler(async function handleDragByUidToUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { fromUid, toUid } = args as { fromUid: string; toUid: string };
-
-  if (!fromUid || typeof fromUid !== 'string') {
-    throw new Error('fromUid parameter is required and must be a string');
-  }
-
-  if (!toUid || typeof toUid !== 'string') {
-    throw new Error('toUid parameter is required and must be a string');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    await firefox.dragByUidToUid(fromUid, toUid);
-    return successResponse(`drag ${fromUid}→${toUid}`);
-  } catch (error) {
-    // Check both UIDs for staleness
-    const errorMsg = (error as Error).message;
-    if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {
-      throw new Error(`UIDs stale/invalid. Call take_snapshot first.`);
+    if (!uid || typeof uid !== 'string') {
+      throw new Error('uid parameter is required and must be a string');
     }
-    throw error;
-  }
-});
 
-export const handleFillFormByUid = defineToolHandler(async function handleFillFormByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { elements } = args as { elements: Array<{ uid: string; value: string }> };
-
-  if (!elements || !Array.isArray(elements) || elements.length === 0) {
-    throw new Error('elements parameter is required and must be a non-empty array');
-  }
-
-  // Validate all elements
-  for (const el of elements) {
-    if (!el.uid || typeof el.uid !== 'string') {
-      throw new Error(`Invalid element: uid is required and must be a string`);
+    if (value === undefined || typeof value !== 'string') {
+      throw new Error('value parameter is required and must be a string');
     }
-    if (el.value === undefined || typeof el.value !== 'string') {
-      throw new Error(`Invalid element for uid "${el.uid}": value must be a string`);
-    }
-  }
 
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
 
-  try {
-    const outcomes = await firefox.fillFormByUid(elements);
-    const notes = elements
-      .map((el, i) => {
-        const outcome = outcomes[i];
-        const note = outcome ? describeFill(el.value, outcome) : '';
-        return note ? `\n${el.uid}${note}` : '';
-      })
-      .join('');
-    return successResponse(`filled ${elements.length} fields${notes}`);
-  } catch (error) {
-    const errorMsg = (error as Error).message;
-    if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {
-      throw new Error(`UIDs stale/invalid. Call take_snapshot first.`);
-    }
-    throw error;
-  }
-});
-
-export const handleUploadFileByUid = defineToolHandler(async function handleUploadFileByUid(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { uid, filePath } = args as { uid: string; filePath: string };
-
-  if (!uid || typeof uid !== 'string') {
-    throw new Error('uid parameter is required and must be a string');
-  }
-
-  if (!filePath || typeof filePath !== 'string') {
-    throw new Error('filePath parameter is required and must be a string');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    await firefox.uploadFileByUid(uid, filePath);
-    return successResponse(`upload ${uid}`);
-  } catch (error) {
-    const errorMsg = (error as Error).message;
-
-    // Check for UID staleness
-    if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {
+    try {
+      const outcome = await firefox.fillByUid(uid, value);
+      return successResponse(`fill ${uid}${describeFill(value, outcome)}`);
+    } catch (error) {
       throw handleUidError(error as Error, uid);
     }
+  }
+);
 
-    // Check for file input specific errors
-    if (errorMsg.includes('not a file input') || errorMsg.includes('type="file"')) {
-      throw new Error(`${uid} is not a file input`);
+export const handleDragByUidToUid = defineToolHandler<typeof dragByUidToUidTool>(
+  async function handleDragByUidToUid(args): Promise<McpToolResponse> {
+    const { fromUid, toUid } = args;
+
+    if (!fromUid || typeof fromUid !== 'string') {
+      throw new Error('fromUid parameter is required and must be a string');
     }
 
-    if (errorMsg.includes('hidden') || errorMsg.includes('not visible')) {
-      throw new Error(`${uid} is hidden/not interactable`);
+    if (!toUid || typeof toUid !== 'string') {
+      throw new Error('toUid parameter is required and must be a string');
     }
 
-    throw error;
-  }
-});
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
 
-export const handlePressKey = defineToolHandler(async function handlePressKey(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { key, uid } = (args as { key: string; uid?: string }) || {};
-
-  if (!key || typeof key !== 'string') {
-    throw new Error('key parameter is required and must be a string');
-  }
-
-  if (uid !== undefined && (!uid || typeof uid !== 'string')) {
-    throw new Error('uid parameter must be a non-empty string');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    await firefox.pressKey(key, uid);
-    return successResponse(uid ? `press_key ${key} on ${uid}` : `press_key ${key}`);
-  } catch (error) {
-    if (uid) {
-      throw handleUidError(error as Error, uid);
+    try {
+      await firefox.dragByUidToUid(fromUid, toUid);
+      return successResponse(`drag ${fromUid}→${toUid}`);
+    } catch (error) {
+      // Check both UIDs for staleness
+      const errorMsg = (error as Error).message;
+      if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {
+        throw new Error(`UIDs stale/invalid. Call take_snapshot first.`);
+      }
+      throw error;
     }
-    throw error;
   }
-});
+);
 
-export const handleTypeText = defineToolHandler(async function handleTypeText(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { text, uid, submitKey } =
-    (args as { text: string; uid?: string; submitKey?: string }) || {};
+export const handleFillFormByUid = defineToolHandler<typeof fillFormByUidTool>(
+  async function handleFillFormByUid(args): Promise<McpToolResponse> {
+    const { elements } = args;
 
-  if (!text || typeof text !== 'string') {
-    throw new Error('text parameter is required and must be a non-empty string');
-  }
-
-  if (uid !== undefined && (!uid || typeof uid !== 'string')) {
-    throw new Error('uid parameter must be a non-empty string');
-  }
-
-  if (submitKey !== undefined && (!submitKey || typeof submitKey !== 'string')) {
-    throw new Error('submitKey parameter must be a non-empty string');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  try {
-    await firefox.typeText(text, { uid, submitKey });
-    const target = uid ? ` on ${uid}` : '';
-    const suffix = submitKey ? `, then ${submitKey}` : '';
-    return successResponse(`type_text ${text.length} chars${target}${suffix}`);
-  } catch (error) {
-    if (uid) {
-      throw handleUidError(error as Error, uid);
+    if (!elements || !Array.isArray(elements) || elements.length === 0) {
+      throw new Error('elements parameter is required and must be a non-empty array');
     }
-    throw error;
+
+    // Validate all elements
+    for (const el of elements) {
+      if (!el.uid || typeof el.uid !== 'string') {
+        throw new Error(`Invalid element: uid is required and must be a string`);
+      }
+      if (el.value === undefined || typeof el.value !== 'string') {
+        throw new Error(`Invalid element for uid "${el.uid}": value must be a string`);
+      }
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      const outcomes = await firefox.fillFormByUid(elements);
+      const notes = elements
+        .map((el, i) => {
+          const outcome = outcomes[i];
+          const note = outcome ? describeFill(el.value, outcome) : '';
+          return note ? `\n${el.uid}${note}` : '';
+        })
+        .join('');
+      return successResponse(`filled ${elements.length} fields${notes}`);
+    } catch (error) {
+      const errorMsg = (error as Error).message;
+      if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {
+        throw new Error(`UIDs stale/invalid. Call take_snapshot first.`);
+      }
+      throw error;
+    }
   }
-});
+);
+
+export const handleUploadFileByUid = defineToolHandler<typeof uploadFileByUidTool>(
+  async function handleUploadFileByUid(args): Promise<McpToolResponse> {
+    const { uid, filePath } = args;
+
+    if (!uid || typeof uid !== 'string') {
+      throw new Error('uid parameter is required and must be a string');
+    }
+
+    if (!filePath || typeof filePath !== 'string') {
+      throw new Error('filePath parameter is required and must be a string');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      await firefox.uploadFileByUid(uid, filePath);
+      return successResponse(`upload ${uid}`);
+    } catch (error) {
+      const errorMsg = (error as Error).message;
+
+      // Check for UID staleness
+      if (errorMsg.includes('stale') || errorMsg.includes('Snapshot') || errorMsg.includes('UID')) {
+        throw handleUidError(error as Error, uid);
+      }
+
+      // Check for file input specific errors
+      if (errorMsg.includes('not a file input') || errorMsg.includes('type="file"')) {
+        throw new Error(`${uid} is not a file input`);
+      }
+
+      if (errorMsg.includes('hidden') || errorMsg.includes('not visible')) {
+        throw new Error(`${uid} is hidden/not interactable`);
+      }
+
+      throw error;
+    }
+  }
+);
+
+export const handlePressKey = defineToolHandler<typeof pressKeyTool>(
+  async function handlePressKey(args): Promise<McpToolResponse> {
+    const { key, uid } = args;
+
+    if (!key || typeof key !== 'string') {
+      throw new Error('key parameter is required and must be a string');
+    }
+
+    if (uid !== undefined && (!uid || typeof uid !== 'string')) {
+      throw new Error('uid parameter must be a non-empty string');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      await firefox.pressKey(key, uid);
+      return successResponse(uid ? `press_key ${key} on ${uid}` : `press_key ${key}`);
+    } catch (error) {
+      if (uid) {
+        throw handleUidError(error as Error, uid);
+      }
+      throw error;
+    }
+  }
+);
+
+export const handleTypeText = defineToolHandler<typeof typeTextTool>(
+  async function handleTypeText(args): Promise<McpToolResponse> {
+    const { text, uid, submitKey } = args;
+
+    if (!text || typeof text !== 'string') {
+      throw new Error('text parameter is required and must be a non-empty string');
+    }
+
+    if (uid !== undefined && (!uid || typeof uid !== 'string')) {
+      throw new Error('uid parameter must be a non-empty string');
+    }
+
+    if (submitKey !== undefined && (!submitKey || typeof submitKey !== 'string')) {
+      throw new Error('submitKey parameter must be a non-empty string');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    try {
+      await firefox.typeText(text, { uid, submitKey });
+      const focused = await firefox.getFocusedElement();
+      const target = uid ? ` on ${uid}` : '';
+      const suffix = submitKey ? `, then ${submitKey}` : '';
+      const value =
+        focused.value === undefined
+          ? ''
+          : `, value: ${JSON.stringify(truncateText(focused.value, TOKEN_LIMITS.MAX_FOCUSED_VALUE_CHARS, '...[truncated]'))}`;
+      return successResponse(
+        `type_text ${text.length} chars${target}${suffix}\nFocused: ${focused.tag}${value}`
+      );
+    } catch (error) {
+      if (uid) {
+        throw handleUidError(error as Error, uid);
+      }
+      throw error;
+    }
+  }
+);
 
 export const module = defineModule({
   name: 'input',

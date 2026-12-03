@@ -41,11 +41,11 @@ export interface SnapshotNode {
   id?: string;
   role?: string;
   name?: string;
-  value?: string;
-  /** Input type, when it is not plain text */
+  /** Input type, left out for text inputs */
   type?: string;
-  /** Present for checkbox and radio inputs */
+  /** Checked state of a checkbox or radio button */
   checked?: boolean;
+  value?: string;
   disabled?: boolean;
   readonly?: boolean;
   href?: string;

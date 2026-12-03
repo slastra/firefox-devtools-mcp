@@ -15,6 +15,8 @@ import {
 } from './module.js';
 import type { McpToolResponse } from '../types/common.js';
 import { chunkText, parseChunkRange, rankChunks, type TextChunk } from '../utils/text-search.js';
+import { ToolArgsOf } from '../types/tool-args.js';
+import { formatPageList } from '../utils/page-list.js';
 
 const DEFAULT_MAX_CONTENT_CHARS = 20_000;
 const DEFAULT_TOP_K = 5;
@@ -31,7 +33,7 @@ const waitSchema = {
   type: 'string',
   enum: [...READINESS_STATES],
   description: WAIT_DESCRIPTION,
-} satisfies JsonSchemaProperty;
+} as const satisfies JsonSchemaProperty;
 
 /**
  * Validate the optional `wait` argument.
@@ -119,7 +121,7 @@ export const listPagesTool = {
     type: 'object',
     properties: {},
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const newPageTool = {
   name: 'new_page',
@@ -138,7 +140,7 @@ export const newPageTool = {
     },
     required: ['url'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const navigatePageTool = {
   name: 'navigate_page',
@@ -157,7 +159,7 @@ export const navigatePageTool = {
     },
     required: ['url'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const selectPageTool = {
   name: 'select_page',
@@ -183,7 +185,7 @@ export const selectPageTool = {
     },
     required: [],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const closePageTool = {
   name: 'close_page',
@@ -201,7 +203,7 @@ export const closePageTool = {
     },
     required: ['pageIdx'],
   },
-} satisfies ToolDefinition;
+} as const satisfies ToolDefinition;
 
 export const getPageTextTool = {
   name: 'get_page_text',
@@ -231,7 +233,7 @@ export const getPageTextTool = {
       saveTo: {
         type: ['boolean', 'string'],
         description:
-          'Save the full untruncated text to a file instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-devtools-mcp/output/). Relative paths resolve against the current working directory.',
+          'Save the full untruncated text to a file instead of returning it inline. Pass a file path, an existing directory (generated file inside), or true (generated file under ~/.firefox-mcp/output/). Relative paths resolve against the current working directory.',
       },
       preview: {
         type: 'number',
@@ -254,182 +256,159 @@ export const getPageTextTool = {
       },
     },
   },
-} satisfies ToolDefinition;
-
-/**
- * Format page list compactly
- */
-function formatPageList(
-  tabs: Array<{ title?: string; url?: string }>,
-  selectedIdx: number
-): string {
-  if (tabs.length === 0) {
-    return 'No pages';
-  }
-  const lines: string[] = [`${tabs.length} pages (selected: ${selectedIdx})`];
-  for (const tab of tabs) {
-    const idx = tabs.indexOf(tab);
-    const marker = idx === selectedIdx ? '>' : ' ';
-    const title = (tab.title || 'Untitled').substring(0, 40);
-    const url = (tab.url || 'URL unavailable').substring(0, 200);
-    lines.push(`${marker}[${idx}] ${title} (${url})`);
-  }
-  return lines.join('\n');
-}
+} as const satisfies ToolDefinition;
 
 // Handlers
-export const handleListPages = defineToolHandler(async function handleListPages(
-  _args: unknown
-): Promise<McpToolResponse> {
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
+export const handleListPages = defineToolHandler<typeof listPagesTool>(
+  async function handleListPages(_args): Promise<McpToolResponse> {
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
 
-  await firefox.refreshTabs();
-  const tabs = firefox.getTabs();
-  const selectedIdx = firefox.getSelectedTabIdx();
+    await firefox.refreshTabs();
+    const tabs = firefox.getTabs();
+    const selectedIdx = firefox.getSelectedTabIdx();
 
-  return successResponse(formatPageList(tabs, selectedIdx));
-});
+    return successResponse(formatPageList(tabs, selectedIdx));
+  },
+  false
+);
 
-export const handleNewPage = defineToolHandler(async function handleNewPage(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { url, wait } = args as { url: string; wait?: unknown };
+export const handleNewPage = defineToolHandler<typeof newPageTool>(
+  async function handleNewPage(args): Promise<McpToolResponse> {
+    const { url, wait } = args;
 
-  if (!url || typeof url !== 'string') {
-    throw new Error('url parameter is required and must be a string');
-  }
-
-  const waitFor = parseWait(wait);
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  const newIdx = await firefox.createNewPage(url, waitFor);
-
-  return successResponse(
-    `new page [${newIdx}] → ${await landedAt(firefox, url)}${waitSuffix(waitFor)}`
-  );
-});
-
-export const handleNavigatePage = defineToolHandler(async function handleNavigatePage(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { url, wait } = args as { url: string; wait?: unknown };
-
-  if (!url || typeof url !== 'string') {
-    throw new Error('url parameter is required and must be a string');
-  }
-
-  const waitFor = parseWait(wait);
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  // Refresh tabs to get latest list
-  await firefox.refreshTabs();
-  const tabs = firefox.getTabs();
-  const selectedIdx = firefox.getSelectedTabIdx();
-  const page = tabs[selectedIdx];
-
-  if (!page) {
-    throw new Error('No page selected');
-  }
-
-  const note = await firefox.navigate(url, waitFor);
-
-  return successResponse(
-    `[${selectedIdx}] → ${await landedAt(firefox, url, note)}${waitSuffix(waitFor)}`
-  );
-});
-
-export const handleSelectPage = defineToolHandler(async function handleSelectPage(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { pageIdx, url, title } = args as { pageIdx?: number; url?: string; title?: string };
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  // Refresh tabs to get latest list
-  await firefox.refreshTabs();
-  const tabs = firefox.getTabs();
-
-  let selectedIdx: number;
-
-  // Priority 1: Select by index
-  if (typeof pageIdx === 'number') {
-    selectedIdx = pageIdx;
-  }
-  // Priority 2: Select by URL pattern
-  else if (url && typeof url === 'string') {
-    const urlLower = url.toLowerCase();
-    const foundIdx = tabs.findIndex((tab) => tab.url?.toLowerCase().includes(urlLower));
-    if (foundIdx === -1) {
-      throw new Error(`No page matching URL "${url}"`);
+    if (!url || typeof url !== 'string') {
+      throw new Error('url parameter is required and must be a string');
     }
-    selectedIdx = foundIdx;
+
+    const waitFor = parseWait(wait);
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    const newIdx = await firefox.createNewPage(url, waitFor);
+
+    return successResponse(
+      `new page [${newIdx}] → ${await landedAt(firefox, url)}${waitSuffix(waitFor)}`
+    );
   }
-  // Priority 3: Select by title pattern
-  else if (title && typeof title === 'string') {
-    const titleLower = title.toLowerCase();
-    const foundIdx = tabs.findIndex((tab) => tab.title?.toLowerCase().includes(titleLower));
-    if (foundIdx === -1) {
-      throw new Error(`No page matching title "${title}"`);
+);
+
+export const handleNavigatePage = defineToolHandler<typeof navigatePageTool>(
+  async function handleNavigatePage(args): Promise<McpToolResponse> {
+    const { url, wait } = args;
+
+    if (!url || typeof url !== 'string') {
+      throw new Error('url parameter is required and must be a string');
     }
-    selectedIdx = foundIdx;
-  } else {
-    throw new Error('Provide pageIdx, url, or title');
+
+    const waitFor = parseWait(wait);
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    // Refresh tabs to get latest list
+    await firefox.refreshTabs();
+    const tabs = firefox.getTabs();
+    const selectedIdx = firefox.getSelectedTabIdx();
+
+    if (selectedIdx !== null && !tabs[selectedIdx]) {
+      throw new Error('No page selected');
+    }
+
+    const note = await firefox.navigate(url, waitFor);
+
+    const target = selectedIdx === null ? 'privileged context' : `[${selectedIdx}]`;
+    return successResponse(
+      `${target} → ${await landedAt(firefox, url, note)}${waitSuffix(waitFor)}`
+    );
   }
+);
 
-  // Validate the selected index
-  if (!tabs[selectedIdx]) {
-    throw new Error(`Page [${selectedIdx}] not found`);
+export const handleSelectPage = defineToolHandler<typeof selectPageTool>(
+  async function handleSelectPage(args): Promise<McpToolResponse> {
+    const { pageIdx, url, title } = args;
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    // Refresh tabs to get latest list
+    await firefox.refreshTabs();
+    const tabs = firefox.getTabs();
+
+    let selectedIdx: number;
+
+    // Priority 1: Select by index
+    if (typeof pageIdx === 'number') {
+      selectedIdx = pageIdx;
+    }
+    // Priority 2: Select by URL pattern
+    else if (url && typeof url === 'string') {
+      const urlLower = url.toLowerCase();
+      const foundIdx = tabs.findIndex((tab) => tab.url?.toLowerCase().includes(urlLower));
+      if (foundIdx === -1) {
+        throw new Error(`No page matching URL "${url}"`);
+      }
+      selectedIdx = foundIdx;
+    }
+    // Priority 3: Select by title pattern
+    else if (title && typeof title === 'string') {
+      const titleLower = title.toLowerCase();
+      const foundIdx = tabs.findIndex((tab) => tab.title?.toLowerCase().includes(titleLower));
+      if (foundIdx === -1) {
+        throw new Error(`No page matching title "${title}"`);
+      }
+      selectedIdx = foundIdx;
+    } else {
+      throw new Error('Provide pageIdx, url, or title');
+    }
+
+    // Validate the selected index
+    if (!tabs[selectedIdx]) {
+      throw new Error(`Page [${selectedIdx}] not found`);
+    }
+
+    // Select the tab
+    await firefox.selectTab(selectedIdx);
+
+    return successResponse(`selected [${selectedIdx}]`);
+  },
+  false
+);
+
+export const handleClosePage = defineToolHandler<typeof closePageTool>(
+  async function handleClosePage(args): Promise<McpToolResponse> {
+    const { pageIdx } = args;
+
+    if (typeof pageIdx !== 'number') {
+      throw new Error('pageIdx parameter is required and must be a number');
+    }
+
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
+
+    // Refresh tabs to get latest list
+    await firefox.refreshTabs();
+    const tabs = firefox.getTabs();
+    const pageToClose = tabs[pageIdx];
+
+    if (!pageToClose) {
+      throw new Error(`Page with index ${pageIdx} not found`);
+    }
+
+    await firefox.closeTab(pageIdx);
+
+    return successResponse(`closed [${pageIdx}]`);
   }
-
-  // Select the tab
-  await firefox.selectTab(selectedIdx);
-
-  return successResponse(`selected [${selectedIdx}]`);
-});
-
-export const handleClosePage = defineToolHandler(async function handleClosePage(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { pageIdx } = args as { pageIdx: number };
-
-  if (typeof pageIdx !== 'number') {
-    throw new Error('pageIdx parameter is required and must be a number');
-  }
-
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
-
-  // Refresh tabs to get latest list
-  await firefox.refreshTabs();
-  const tabs = firefox.getTabs();
-  const pageToClose = tabs[pageIdx];
-
-  if (!pageToClose) {
-    throw new Error(`Page with index ${pageIdx} not found`);
-  }
-
-  await firefox.closeTab(pageIdx);
-
-  return successResponse(`closed [${pageIdx}]`);
-});
+);
 
 async function respondWithContent(
   content: string,
-  args: unknown,
+  args: ToolArgsOf<typeof getPageTextTool>,
   baseName: string,
   extension: string
 ): Promise<McpToolResponse> {
-  const {
-    maxLength = DEFAULT_MAX_CONTENT_CHARS,
-    saveTo,
-    preview,
-  } = (args as { maxLength?: number; saveTo?: boolean | string; preview?: number }) || {};
+  const { maxLength = DEFAULT_MAX_CONTENT_CHARS, saveTo, preview } = args;
 
   if (saveTo) {
     const saved = await saveOutput(
@@ -513,73 +492,68 @@ function searchText(
   return `${head}\n\n${top.map((r) => formatChunk(r.chunk)).join('\n\n')}`;
 }
 
-export const handleGetPageText = defineToolHandler(async function handleGetPageText(
-  args: unknown
-): Promise<McpToolResponse> {
-  const { selector, uid, query, topK, chunks } = (args ?? {}) as {
-    selector?: string;
-    uid?: string;
-    query?: string;
-    topK?: number;
-    chunks?: string;
-  };
-  const { getFirefox } = await import('../index.js');
-  const firefox = await getFirefox();
+export const handleGetPageText = defineToolHandler<typeof getPageTextTool>(
+  async function handleGetPageText(args): Promise<McpToolResponse> {
+    const { selector, uid, query, topK, chunks } = args;
+    const { getFirefox } = await import('../index.js');
+    const firefox = await getFirefox();
 
-  const hasQuery = typeof query === 'string' && query.trim() !== '';
-  const hasRange = typeof chunks === 'string' && chunks.trim() !== '';
-  if (hasQuery && hasRange) {
-    throw new Error('Pass query or chunks, not both');
-  }
-  if (hasQuery || hasRange) {
-    const target = {
-      uid: typeof uid === 'string' && uid !== '' ? uid : undefined,
-      selector: typeof selector === 'string' && selector.trim() !== '' ? selector : undefined,
-    };
-    let read;
-    try {
-      read = await firefox.textWithHeadings(target);
-    } catch (error) {
-      throw target.uid ? handleUidError(error as Error, target.uid) : error;
+    const hasQuery = typeof query === 'string' && query.trim() !== '';
+    const hasRange = typeof chunks === 'string' && chunks.trim() !== '';
+    if (hasQuery && hasRange) {
+      throw new Error('Pass query or chunks, not both');
     }
-    const out = searchText(
-      read.text,
-      read.headings,
-      hasQuery ? query : undefined,
-      topK,
-      hasRange ? chunks : undefined
-    );
-    return respondWithContent(out, args, 'page-text', 'txt');
-  }
+    if (hasQuery || hasRange) {
+      const target = {
+        uid: typeof uid === 'string' && uid !== '' ? uid : undefined,
+        selector: typeof selector === 'string' && selector.trim() !== '' ? selector : undefined,
+      };
+      let read;
+      try {
+        read = await firefox.textWithHeadings(target);
+      } catch (error) {
+        throw target.uid ? handleUidError(error as Error, target.uid) : error;
+      }
+      const out = searchText(
+        read.text,
+        read.headings,
+        hasQuery ? query : undefined,
+        topK,
+        hasRange ? chunks : undefined
+      );
+      return respondWithContent(out, args, 'page-text', 'txt');
+    }
 
-  let text: string | null | undefined;
-  if (typeof uid === 'string' && uid !== '') {
-    try {
-      text = await firefox.textByUid(uid);
-    } catch (error) {
-      throw handleUidError(error as Error, uid);
-    }
-  } else if (typeof selector === 'string' && selector.trim() !== '') {
-    const found = (await firefox.evaluate(
-      `(function () {
+    let text: string | null | undefined;
+    if (typeof uid === 'string' && uid !== '') {
+      try {
+        text = await firefox.textByUid(uid);
+      } catch (error) {
+        throw handleUidError(error as Error, uid);
+      }
+    } else if (typeof selector === 'string' && selector.trim() !== '') {
+      const found = (await firefox.evaluate(
+        `(function () {
         let el;
         try { el = document.querySelector(${JSON.stringify(selector)}); } catch (e) { return { error: 'Invalid selector syntax: ' + ${JSON.stringify(selector)} }; }
         if (!el) return { error: 'No element matches selector ' + ${JSON.stringify(selector)} };
         return { text: el.innerText ?? el.textContent ?? '' };
       })()`
-    )) as { text?: string; error?: string };
-    if (found.error) {
-      throw new Error(found.error);
+      )) as { text?: string; error?: string };
+      if (found.error) {
+        throw new Error(found.error);
+      }
+      text = found.text;
+    } else {
+      text = (await firefox.evaluate(
+        'document.body ? document.body.innerText : document.documentElement.innerText'
+      )) as string | null | undefined;
     }
-    text = found.text;
-  } else {
-    text = (await firefox.evaluate(
-      'document.body ? document.body.innerText : document.documentElement.innerText'
-    )) as string | null | undefined;
-  }
 
-  return respondWithContent(text ?? '', args, 'page-text', 'txt');
-});
+    return respondWithContent(text ?? '', args, 'page-text', 'txt');
+  },
+  false
+);
 
 export const module = defineModule({
   name: 'pages',

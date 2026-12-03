@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
   createTestFirefox,
   closeFirefox,
+  fixtureUrl,
   waitForElementInSnapshot,
 } from '../../helpers/firefox.js';
 import type { FirefoxClient } from '@/firefox/index.js';
@@ -95,8 +96,70 @@ describe('type_text Integration Tests', () => {
     const uid = await uidOf('h');
 
     await expect(firefox.typeText('nope', { uid })).rejects.toThrow(
-      /cannot receive keyboard focus/
+      /^uid \S+ cannot receive keyboard focus/
     );
     expect(await recordedKeys()).toEqual([]);
   }, 20000);
+
+  describe('focused element', () => {
+    it('should return the focused input and its value', async () => {
+      await openPage();
+
+      await firefox.typeText('hi', { uid: await uidOf('a') });
+
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'input', value: 'hi' });
+    }, 20000);
+
+    it('should return the element that has focus after the submit key', async () => {
+      await openPage();
+      await firefox.evaluate(`document.getElementById('b').value = 'next'`);
+
+      await firefox.typeText('first', { uid: await uidOf('a'), submitKey: 'Tab' });
+
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'input', value: 'next' });
+    }, 20000);
+
+    it('should return no value for an element without one', async () => {
+      await firefox.navigate('data:text/html,<div id=e contenteditable></div>');
+
+      await firefox.typeText('hi', { uid: await uidOf('e') });
+
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'div' });
+    }, 20000);
+
+    it('should return no value for a password input', async () => {
+      await firefox.navigate('data:text/html,<input id=p type=password>');
+
+      await firefox.typeText('secret', { uid: await uidOf('p') });
+
+      expect(await valueOf('p')).toBe('secret');
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'input' });
+    }, 20000);
+
+    it('should look into open shadow roots', async () => {
+      await firefox.navigate(fixtureUrl('shadow-dom.html'));
+
+      await firefox.typeText('deep', { uid: await uidOf('deep') });
+
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'input', value: 'deep' });
+    }, 20000);
+
+    it('should look into same-origin iframes', async () => {
+      await firefox.navigate('data:text/html,<iframe srcdoc="<input id=inner>"></iframe>');
+
+      await firefox.typeText('ab', { uid: await uidOf('inner') });
+
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'input', value: 'ab' });
+    }, 20000);
+
+    it('should follow focus out of an iframe', async () => {
+      await firefox.navigate(
+        'data:text/html,<iframe srcdoc="<input id=inner>"></iframe><input value=outer>'
+      );
+
+      await firefox.typeText('ab', { uid: await uidOf('inner'), submitKey: 'Tab' });
+
+      expect(await firefox.getFocusedElement()).toEqual({ tag: 'input', value: 'outer' });
+    }, 20000);
+  });
 });

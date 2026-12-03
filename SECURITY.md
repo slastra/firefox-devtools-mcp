@@ -2,7 +2,7 @@
 
 ## Reporting Security Issues
 
-Please report security vulnerabilities through [Bugzilla](https://bugzilla.mozilla.org/enter_bug.cgi?format=__default__&blocked=2026717&product=Developer%20Infrastructure&component=Firefox%20MCP).
+Please report security vulnerabilities through [Bugzilla](https://bugzilla.mozilla.org/enter_bug.cgi?format=__default__&product=Developer%20Infrastructure&component=Firefox%20MCP).
 
 ## Prompt Injection
 
@@ -35,7 +35,7 @@ Lets the agent execute arbitrary JavaScript in any page context. If the agent is
 
 Tools that operate in Firefox's privileged (chrome) context: listing and selecting privileged contexts, evaluating privileged scripts, reading and writing Firefox preferences. These tools require the `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` environment variable to be set, which is checked by the WebDriver implementation in Firefox to allow using any command that targets privileged contexts. They are only available in the Mozilla-internal build; the public package skips them even if requested.
 
-Unless you are developing or modifying Firefox itself, you likely do not need these modules. To set preferences at startup, you can always use the `--pref name=value` command-line argument instead. If you are missing commands or features to debug web content, please file a bug on [Bugzilla](https://bugzilla.mozilla.org/enter_bug.cgi?format=__default__&blocked=2026717&product=Developer%20Infrastructure&component=Firefox%20MCP) or reach out in the [#firefox-devtools-mcp Matrix room](https://chat.mozilla.org/#/room/#firefox-devtools-mcp:mozilla.org).
+Unless you are developing or modifying Firefox itself, you likely do not need these modules. To set preferences at startup, you can always use the `--pref name=value` command-line argument instead. If you are missing commands or features to debug web content, please file a bug on [Bugzilla](https://bugzilla.mozilla.org/enter_bug.cgi?format=__default__&product=Developer%20Infrastructure&component=Firefox%20MCP) or reach out in the [#firefox-mcp Matrix room](https://chat.mozilla.org/#/room/#firefox-mcp:mozilla.org).
 
 > **Warning:** When the privileged modules are used together with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`, the agent gains access to privileged Firefox APIs with no web-content sandbox boundary. Depending on what the agent does with that access, this can extend to operating-system–level actions. Only use this combination in fully isolated environments.
 
@@ -55,7 +55,7 @@ The following flags expand the agent's capabilities and increase the attack surf
 
 ### `--unrestricted-save-paths`
 
-Tools that save output to disk through their `saveTo` parameter (see the [list](docs/tools.md#tools-that-accept-saveto)) are restricted by default: relative paths resolve against the current working directory, and absolute paths must stay within `~/.firefox-devtools-mcp/output`. Whatever the path style, writes are also refused when they would land in a Firefox profile, in the profile this server starts Firefox with, or in the instance port files and captured output it reads back. This flag removes every restriction, letting the agent write to any path the server process can reach, those included.
+Tools that save output to disk through their `saveTo` parameter (see the [list](docs/tools.md#tools-that-accept-saveto)) are restricted by default: relative paths resolve against the current working directory, and absolute paths must stay within `~/.firefox-mcp/output`. Whatever the path style, writes are also refused when they would land in a Firefox profile, in the profile this server starts Firefox with, or in the instance port files and captured output it reads back. This flag removes every restriction, letting the agent write to any path the server process can reach, those included.
 
 Combined with prompt injection, this turns a page's content into arbitrary file writes with your user's privileges — for example overwriting a shell profile or a configuration file the agent is not otherwise meant to touch.
 
