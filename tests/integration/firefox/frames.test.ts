@@ -13,7 +13,9 @@ const PAGES: Record<string, string> = {
   '/frame':
     '<input id=inner><button id=innerBtn onclick="out.textContent = inner.value">Go</button>' +
     '<output id=out></output>' +
-    '<select id=color><option value=1>Red</option><option value=2>Green</option></select>',
+    '<select id=color><option value=1>Red</option><option value=2>Green</option></select>' +
+    '<label><input id=agree type=checkbox checked> Agree</label>' +
+    '<input id=locked value=kept disabled>',
 };
 
 describe('UID input in iframes', () => {
@@ -86,6 +88,48 @@ describe('UID input in iframes', () => {
     await firefox.pressKey('x', await uidOf('inner'));
 
     expect(await frameValue('getElementById("inner").value')).toBe('x');
+  }, 20000);
+
+  it('should show the state of form controls inside the iframe', async () => {
+    await openPage();
+
+    const snapshot = await firefox.takeSnapshot();
+    const agree = findNodeInSnapshot(snapshot.json.root, (node) => node.id === 'agree');
+    const locked = findNodeInSnapshot(snapshot.json.root, (node) => node.id === 'locked');
+
+    expect(agree).toMatchObject({ type: 'checkbox', checked: true });
+    expect(locked?.disabled).toBe(true);
+  }, 20000);
+
+  it('should find elements inside the iframe and act on their UIDs', async () => {
+    await openPage();
+    await firefox.fillByUid(await uidOf('inner'), 'found');
+
+    const { matches } = await firefox.findElements({ text: 'Go', role: 'button' });
+    expect(matches).toHaveLength(1);
+    await firefox.clickByUid(matches[0].uid);
+
+    expect(await frameValue('getElementById("out").textContent')).toBe('found');
+  }, 20000);
+
+  it('should report a toggle inside the iframe with its state, and change it', async () => {
+    await openPage();
+
+    const { matches } = await firefox.findElements({ role: 'checkbox' });
+    expect(matches).toMatchObject([{ name: 'Agree', checked: true, visible: true }]);
+
+    const outcome = await firefox.setCheckedByUid(matches[0].uid, false);
+    expect(outcome).toMatchObject({ before: true, after: false });
+    expect(await frameValue('getElementById("agree").checked')).toBe(false);
+  }, 20000);
+
+  it('should not find elements of a hidden iframe', async () => {
+    await openPage();
+    await firefox.evaluate('document.getElementById("frame").style.display = "none"');
+
+    const { matches } = await firefox.findElements({ text: 'Go', role: 'button' });
+
+    expect(matches).toHaveLength(0);
   }, 20000);
 
   it('should refuse to drag between elements in different frames', async () => {

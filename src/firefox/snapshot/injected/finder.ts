@@ -110,10 +110,7 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
           .filter(
             (el) =>
               !matched.some(
-                (o) =>
-                  o !== el &&
-                  composedContains(el, o) &&
-                  !(el instanceof HTMLLabelElement && el.control === o)
+                (o) => o !== el && composedContains(el, o) && !(isLabel(el) && el.control === o)
               )
           )
           .map((el) =>
@@ -129,10 +126,7 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
   // A label next to its control matches the same text; the control is the one to act on. A label
   // in front of a hidden control stays, as the control is gone from the list.
   const withVisibility = shown.filter(
-    ({ el }) =>
-      !(el instanceof HTMLLabelElement) ||
-      !el.control ||
-      !shown.some((m) => m.el === el.control && m.visible)
+    ({ el }) => !isLabel(el) || !el.control || !shown.some((m) => m.el === el.control && m.visible)
   );
 
   const limit = Math.min(Math.max(1, query.limit ?? DEFAULT_LIMIT), MAX_LIMIT);
@@ -153,8 +147,8 @@ export function findElements(nextElementId: number, query: FindQuery): FindResul
   return { matches, total: withVisibility.length, nextElementId: elementId };
 }
 
-// querySelectorAll that also looks inside open shadow roots, in document order with each shadow
-// tree's matches right after its host.
+// querySelectorAll that also looks inside open shadow roots and same-origin iframes, as a
+// snapshot does, in document order with each inner tree's matches right after its host.
 function queryDeep(root: Document | ShadowRoot, selector: string): Element[] {
   const matches = new Set(root.querySelectorAll(selector));
   const out: Element[] = [];
@@ -165,8 +159,62 @@ function queryDeep(root: Document | ShadowRoot, selector: string): Element[] {
     if (el.shadowRoot) {
       out.push(...queryDeep(el.shadowRoot, selector));
     }
+    const frameDocument = frameDocumentOf(el);
+    if (frameDocument) {
+      out.push(...queryDeep(frameDocument, selector));
+    }
   });
   return out;
+}
+
+function frameDocumentOf(el: Element): Document | null {
+  if (el.localName !== 'iframe' && el.localName !== 'frame') {
+    return null;
+  }
+  try {
+    return (el as HTMLIFrameElement).contentDocument;
+  } catch {
+    return null;
+  }
+}
+
+// The frame elements between an element's document and the top one, innermost first
+function framesAround(el: Element): Element[] {
+  const frames: Element[] = [];
+  let view = el.ownerDocument.defaultView;
+  while (view && view !== window) {
+    let frame: Element | null;
+    try {
+      frame = view.frameElement;
+    } catch {
+      break;
+    }
+    if (!frame) {
+      break;
+    }
+    frames.push(frame);
+    view = frame.ownerDocument.defaultView;
+  }
+  return frames;
+}
+
+// By tag, not instanceof: an element of a same-origin iframe belongs to another window's classes
+function isLabel(el: Element): el is HTMLLabelElement {
+  return el.localName === 'label';
+}
+
+function isInput(el: Element | null | undefined): el is HTMLInputElement {
+  return el?.localName === 'input';
+}
+
+function isTextControl(el: Element): el is HTMLInputElement | HTMLTextAreaElement {
+  return el.localName === 'input' || el.localName === 'textarea';
+}
+
+function isFormField(
+  el: Element
+): el is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
+  return isTextControl(el) || el.localName === 'select';
 }
 
 function roleOf(el: Element): string | undefined {
@@ -192,11 +240,7 @@ function roleOf(el: Element): string | undefined {
 }
 
 function fieldName(el: Element): string | undefined {
-  if (
-    el instanceof HTMLInputElement ||
-    el instanceof HTMLTextAreaElement ||
-    el instanceof HTMLSelectElement
-  ) {
+  if (isFormField(el)) {
     return el.name || undefined;
   }
   return undefined;
@@ -212,14 +256,14 @@ function matchesText(el: Element, needle: string, exact: boolean): boolean {
 }
 
 function elementText(el: Element): string | undefined {
-  const htmlEl = el as HTMLElement;
-  if (htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement) {
+  if (isTextControl(el)) {
     // The value of a checkbox or radio is what it submits, not what it says.
-    if (htmlEl.type === 'checkbox' || htmlEl.type === 'radio' || htmlEl.type === 'password') {
+    if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'password') {
       return undefined;
     }
-    return htmlEl.value || undefined;
+    return el.value || undefined;
   }
+  const htmlEl = el as HTMLElement;
   const raw = typeof htmlEl.innerText === 'string' ? htmlEl.innerText : el.textContent;
   const text = raw ? normalize(raw) : '';
   if (!text) {
@@ -230,19 +274,25 @@ function elementText(el: Element): string | undefined {
 
 // A 1x1 box is the visually-hidden pattern (clipped native inputs behind custom controls), not a
 // target anyone can see or click.
+// An element of a frame is only as visible as the frame, and is on screen when the part of the
+// frame it sits in is.
 function visibility(el: Element): { visible: boolean; inViewport: boolean } {
-  const rect = el.getBoundingClientRect();
-  const hasSize = rect.width > 1 && rect.height > 1;
-  const clip = clippedBy(el, rect);
-  const visible = hasSize && !isAriaHidden(el) && isVisible(el) && clip !== 'hidden';
-  const inViewport =
-    visible &&
-    clip === null &&
-    rect.bottom > 0 &&
-    rect.right > 0 &&
-    rect.top < window.innerHeight &&
-    rect.left < window.innerWidth;
-  return { visible, inViewport };
+  let visible = true;
+  let inViewport = true;
+  for (const current of [el, ...framesAround(el)]) {
+    const rect = current.getBoundingClientRect();
+    const view = current.ownerDocument.defaultView ?? window;
+    const hasSize = rect.width > 1 && rect.height > 1;
+    const clip = clippedBy(current, rect);
+    visible &&= hasSize && !isAriaHidden(current) && isVisible(current) && clip !== 'hidden';
+    inViewport &&=
+      clip === null &&
+      rect.bottom > 0 &&
+      rect.right > 0 &&
+      rect.top < view.innerHeight &&
+      rect.left < view.innerWidth;
+  }
+  return { visible, inViewport: visible && inViewport };
 }
 
 // An element that lies entirely outside an ancestor's box is not on screen. When that ancestor
@@ -250,8 +300,9 @@ function visibility(el: Element): { visible: boolean; inViewport: boolean } {
 // element is reachable, so it stays visible but is not in the viewport.
 function clippedBy(el: Element, rect: DOMRect): 'hidden' | 'scroll' | null {
   let clip: 'hidden' | 'scroll' | null = null;
+  const { documentElement, body } = el.ownerDocument;
   let current = composedParent(el);
-  while (current && current !== document.documentElement && current !== document.body) {
+  while (current && current !== documentElement && current !== body) {
     let overflow: string;
     try {
       const style = window.getComputedStyle(current);
@@ -282,14 +333,11 @@ function clippedBy(el: Element, rect: DOMRect): 'hidden' | 'scroll' | null {
 
 // The control a label toggles: its explicit target or the first control it wraps.
 function labelControl(el: Element): HTMLInputElement | null {
-  if (!(el instanceof HTMLLabelElement)) {
+  if (!isLabel(el)) {
     return null;
   }
   const control = el.control ?? el.querySelector('input');
-  if (
-    control instanceof HTMLInputElement &&
-    (control.type === 'checkbox' || control.type === 'radio')
-  ) {
+  if (isInput(control) && (control.type === 'checkbox' || control.type === 'radio')) {
     return control;
   }
   return null;
@@ -337,7 +385,7 @@ function checkedState(el: Element, role: string | undefined): boolean | undefine
   if (!role || TOGGLE_ROLES.indexOf(role) === -1) {
     return undefined;
   }
-  if (el instanceof HTMLInputElement) {
+  if (isInput(el)) {
     return el.checked;
   }
   const aria = el.getAttribute('aria-checked');
@@ -345,17 +393,11 @@ function checkedState(el: Element, role: string | undefined): boolean | undefine
 }
 
 function describe(el: Element, uid: string, visible: boolean, inViewport: boolean): FindMatch {
-  const htmlEl = el as HTMLElement;
   const role = roleOf(el);
   const name = getElementName(el) ?? elementText(el) ?? iconName(el);
-  const href = el instanceof HTMLAnchorElement ? el.href : undefined;
+  const href = el.localName === 'a' ? (el as HTMLAnchorElement).href : undefined;
   const form = getFormState(el);
-  const value =
-    htmlEl instanceof HTMLInputElement ||
-    htmlEl instanceof HTMLTextAreaElement ||
-    htmlEl instanceof HTMLSelectElement
-      ? form.value
-      : undefined;
+  const value = isFormField(el) ? form.value : undefined;
   // A styled label in front of a hidden checkbox is what the page shows and what a click lands
   // on, so it reports the control's state as its own.
   const control = labelControl(el);

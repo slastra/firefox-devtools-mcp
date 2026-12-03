@@ -116,36 +116,40 @@ export interface FormState {
  * not plain text, checked for checkboxes and radios, and disabled
  */
 export function getFormState(el: Element): FormState {
-  if (el instanceof HTMLInputElement) {
-    const type = (el.type || 'text').toLowerCase();
+  // By tag, not instanceof: an element of a same-origin iframe belongs to another window's classes
+  const tag = el.localName;
+  if (tag === 'input') {
+    const input = el as HTMLInputElement;
+    const type = (input.type || 'text').toLowerCase();
     const toggle = type === 'checkbox' || type === 'radio';
-    let value: string | undefined = el.value || undefined;
+    let value: string | undefined = input.value || undefined;
     if (type === 'password' && value) {
       // The model has no use for a typed password, and the page owner did not mean to share it.
       value = '*'.repeat(Math.min(value.length, 8));
-    } else if (toggle && !el.hasAttribute('value')) {
+    } else if (toggle && !input.hasAttribute('value')) {
       // An unset value reads "on", which says nothing.
       value = undefined;
     }
     return {
       value,
       ...(type !== 'text' && { type }),
-      ...(toggle && { checked: el.checked }),
+      ...(toggle && { checked: input.checked }),
       disabled: isDisabled(el),
-      readonly: el.readOnly,
+      readonly: input.readOnly,
     };
   }
-  if (el instanceof HTMLSelectElement) {
-    const selected = Array.from(el.selectedOptions)
+  if (tag === 'select') {
+    const selected = Array.from((el as HTMLSelectElement).selectedOptions)
       .map((option) => normalize(option.label || option.text))
       .join(', ');
     return { value: selected || undefined, disabled: isDisabled(el) };
   }
-  if (el instanceof HTMLTextAreaElement) {
-    return { value: el.value || undefined, disabled: isDisabled(el), readonly: el.readOnly };
+  if (tag === 'textarea') {
+    const area = el as HTMLTextAreaElement;
+    return { value: area.value || undefined, disabled: isDisabled(el), readonly: area.readOnly };
   }
-  if (el instanceof HTMLButtonElement) {
-    return { value: el.value || undefined, disabled: isDisabled(el) };
+  if (tag === 'button') {
+    return { value: (el as HTMLButtonElement).value || undefined, disabled: isDisabled(el) };
   }
   const value = (el as HTMLElement & { value?: unknown }).value;
   return { value: typeof value === 'string' && value ? value : undefined };
