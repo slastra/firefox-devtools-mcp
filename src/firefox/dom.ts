@@ -212,10 +212,15 @@ const SCALE_SCRIPT = `
 // fingerprint, so a menu opening counts and a body class toggling with no
 // visible effect does not), the URL, focus landing on a new element, and
 // scroll. Attribute changes are not counted by themselves: sites with
-// document-level click handlers toggle classes on every click.
+// document-level click handlers toggle classes on every click. The clicked
+// element is the exception: its own attributes and state are compared, so a
+// button that only flips its aria-pressed counts.
 const PROBE_ARM_SCRIPT = `
-() => {
+(el, framed) => {
   const CURSOR = '__firefox_mcp_cursor';
+  const stateOf = (e) => e
+    ? [...e.attributes].map((a) => a.name + '=' + a.value).join('|') + '|' + e.checked + '|' + e.value + '|' + e.open
+    : '';
   const fingerprint = () => {
     const all = document.body ? document.body.getElementsByTagName('*') : [];
     const n = Math.min(all.length, 6000);
@@ -229,7 +234,8 @@ const PROBE_ARM_SCRIPT = `
     }
     return h + ':' + n;
   };
-  const p = { muts: 0, fp: fingerprint(), url: location.href, active: document.activeElement, scroll: [scrollX, scrollY] };
+  const p = { muts: 0, fp: fingerprint(), url: location.href, active: document.activeElement, scroll: [scrollX, scrollY],
+    el, framed, state: stateOf(el), stateOf };
   p.obs = new MutationObserver((list) => {
     for (const m of list) {
       if (m.type === 'attributes') continue;
@@ -245,7 +251,9 @@ const PROBE_ARM_SCRIPT = `
 }
 `;
 
-// Read the watch back and disarm it.
+// Read the watch back and disarm it. A click focuses what it lands on, which says nothing about
+// the page responding: focus on the clicked button or link itself is not a change, and neither is
+// focus entering the frame the click went into. Focus on a field one can type in is.
 const PROBE_READ_SCRIPT = `
 () => {
   const p = window.__firefox_mcp_probe;
@@ -253,8 +261,13 @@ const PROBE_READ_SCRIPT = `
   p.obs.disconnect();
   delete window.__firefox_mcp_probe;
   const a = document.activeElement;
-  const focused = a !== p.active && a !== document.body && a !== document.documentElement;
-  return p.muts > 0 || p.fp !== p.fingerprint() || p.url !== location.href ||
+  const typing = (n) => n.isContentEditable ||
+    (/^(INPUT|TEXTAREA|SELECT)$/.test(n.nodeName) && !/^(button|submit|reset|image)$/i.test(n.type || ''));
+  const own = p.el && a && (a === p.el || a.contains(p.el)) && !typing(a);
+  const intoFrame = p.framed && a && /^I?FRAME$/.test(a.nodeName);
+  const focused = a !== p.active && a !== document.body && a !== document.documentElement && !own && !intoFrame;
+  const restated = !!p.el && p.el.isConnected && p.state !== p.stateOf(p.el);
+  return p.muts > 0 || p.fp !== p.fingerprint() || p.url !== location.href || restated ||
     focused || p.scroll[0] !== scrollX || p.scroll[1] !== scrollY;
 }
 `;
@@ -592,10 +605,19 @@ export class DomInteractions {
     }
   }
 
-  /** Arm the change probe; best effort (a page that refuses scripts gets no verdict). */
-  private async armProbe(context: BrowsingContext.BrowsingContext): Promise<boolean> {
+  /**
+   * Arm the change probe; best effort (a page that refuses scripts gets no verdict).
+   * @param el The element about to be clicked, when it lives in this context
+   */
+  private async armProbe(
+    context: BrowsingContext.BrowsingContext,
+    el: Script.SharedReference | null
+  ): Promise<boolean> {
     try {
-      await this.bidi.callFunction(context, PROBE_ARM_SCRIPT, []);
+      await this.bidi.callFunction(context, PROBE_ARM_SCRIPT, [
+        el ?? { type: 'null' },
+        { type: 'boolean', value: el === null },
+      ]);
       return true;
     } catch {
       return false;
@@ -813,7 +835,7 @@ export class DomInteractions {
     // Armed after every scroll the click itself needs, so only the page's response counts.
     // A click inside a frame can also change the page around it.
     const watched = frame === context ? [frame] : [frame, context];
-    const armed = await Promise.all(watched.map((c) => this.armProbe(c)));
+    const armed = await Promise.all(watched.map((c) => this.armProbe(c, c === frame ? el : null)));
     const contextsBefore = await this.topLevelContexts();
     if (point) {
       const actions: Input.PointerSourceAction[] = [

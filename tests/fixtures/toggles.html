@@ -40,6 +40,8 @@
     <button id="vanish">Vanish</button>
     <h2 id="inert">Just a heading</h2>
     <button id="counter" type="button">Count: <span id="n">0</span></button>
+    <button id="dead" type="button">Dead button</button>
+    <button id="press" type="button" aria-pressed="false">Press me</button>
     <article id="story">
       <h2>Headline</h2>
       <p>Body of the story.</p>
@@ -64,6 +66,9 @@
           'aria-checked',
           this.getAttribute('aria-checked') === 'true' ? 'false' : 'true'
         );
+      });
+      document.getElementById('press').addEventListener('click', function () {
+        this.setAttribute('aria-pressed', 'true');
       });
       document.getElementById('vanish').addEventListener('click', function () {
         this.remove();

@@ -125,6 +125,14 @@ describe('Toggles, click outcome, cursor, scaling', () => {
     const inert = await firefox.clickByUid(await uidOf('Just a heading'));
     expect(inert).toMatchObject({ attached: true, changed: false });
 
+    // A button takes focus when clicked, which is no sign that the page did anything
+    const dead = await firefox.clickByUid(await uidOf('Dead button'));
+    expect(dead).toMatchObject({ attached: true, changed: false });
+
+    // Nothing moves and no node changes, but the button itself says it is pressed now
+    const pressed = await firefox.clickByUid(await uidOf('Press me'));
+    expect(pressed).toMatchObject({ attached: true, changed: true });
+
     const counter = (await firefox.findElements({ selector: '#counter' })).matches[0].uid;
     const live = await firefox.clickByUid(counter);
     expect(live).toMatchObject({ attached: true, changed: true });

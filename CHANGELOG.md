@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Form controls are also named by `aria-labelledby` and by every label they have, not only the first. Snapshots and `find_elements` show the disabled and read-only state of form controls and the selected option of a select, also inside same-origin iframes. A password value is masked instead of left out, so a filled field can be told from an empty one
 - `find_elements` searches open shadow roots and same-origin iframes like a snapshot does, and a hidden or `aria-hidden` host or frame hides its content. `click_by_uid` no longer says an element in a shadow root left the document
 - `fill_by_uid` and `fill_form_by_uid` refuse a checkbox, radio, file or button input and a disabled or read-only control instead of reporting success (a checkbox lost its value, a read-only field its text). When a field holds something other than what was typed afterwards, the result says what it reads; a password is never echoed
+- `click_by_uid` now says that nothing changed for a button or link that does nothing. Such a click used to count as a change because the clicked element takes focus. Focus on the clicked button or link itself no longer counts, and a change to its own attributes or state does, so a toggle that only flips `aria-pressed` is still a change
 - The landing report of `navigate_page` and `new_page` no longer calls every page with a visible password field a sign-in form; a long form with one in it (a sign-up, settings) is left out
 
 ## [0.11.1] - 2026-11-27
