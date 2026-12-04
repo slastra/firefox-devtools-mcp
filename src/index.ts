@@ -18,6 +18,8 @@ import type { parseArguments } from './cli.js';
 import { FirefoxDevTools } from './firefox/index.js';
 import type { FirefoxLaunchOptions } from './firefox/types.js';
 import { buildToolset } from './tools/registry.js';
+import { PROFILE_IN_USE } from './firefox/profile-lock.js';
+import { BROKER_ENV, type BrokerConfig } from './firefox/shared/protocol.js';
 import { errorResponse } from './utils/response-helpers.js';
 
 type Args = ReturnType<typeof parseArguments>;
@@ -79,9 +81,15 @@ export function idleReleaseMs(
   return Math.min(seconds * 1000, 2 ** 31 - 1);
 }
 
-export function idleReleaseNote(ms: number): string {
+export function idleReleaseNote(ms: number, shared = false): string {
   const minutes = Math.round(ms / 60000);
   const idle = minutes >= 1 ? `${minutes} min` : `${Math.round(ms / 1000)} s`;
+  if (shared) {
+    return (
+      `[This session's Firefox window was closed after ${idle} without tool calls, and a new ` +
+      'one was opened for this call: earlier tabs, UIDs, and console and network logs are gone.]'
+    );
+  }
   return (
     `[Firefox was closed after ${idle} without tool calls, so other sessions could use its ` +
     'profile, and was launched again for this call: earlier tabs, UIDs, and console and network ' +
@@ -186,6 +194,8 @@ async function connectFirefox(): Promise<FirefoxDevTools> {
       androidPackage: args.androidPackage ?? undefined,
       androidWipeAppData: args.androidWipeAppData,
       captureNetworkBodies: !args.disableNetworkBodyCollection,
+      shared: args.shared,
+      sharedLinger: args.sharedLinger,
     };
   }
 
@@ -224,7 +234,7 @@ export function withIdleHint(error: unknown, launchIdleTimeout: number): unknown
   if (
     !(error instanceof Error) ||
     !(launchIdleTimeout > 0) ||
-    !error.message.includes('Only one Firefox can use a profile')
+    !error.message.includes(PROFILE_IN_USE)
   ) {
     return error;
   }
@@ -257,6 +267,15 @@ export async function run(
   }
   if (!isMainModule) {
     return;
+  }
+
+  // A server started by another one to own the Firefox they share.
+  const brokerConfig = process.env[BROKER_ENV];
+  if (brokerConfig) {
+    delete process.env[BROKER_ENV];
+    const { runBroker } = await import('./firefox/shared/broker.js');
+    await runBroker(JSON.parse(brokerConfig) as BrokerConfig);
+    process.exit(0);
   }
 
   args = parseArgsFn(SERVER_VERSION);
@@ -367,7 +386,10 @@ export async function run(
       }
       const result = await handler(args);
       if (releasedAfterMs !== null && firefox) {
-        result.content.unshift({ type: 'text', text: idleReleaseNote(releasedAfterMs) });
+        result.content.unshift({
+          type: 'text',
+          text: idleReleaseNote(releasedAfterMs, firefox.getOptions().shared === true),
+        });
         releasedAfterMs = null;
       }
       if (pendingWarning) {

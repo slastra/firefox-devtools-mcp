@@ -47,9 +47,14 @@ export interface McpTestServer {
 
 /**
  * @param serverArgs CLI arguments appended after `--headless`.
+ * @param sharedHome Home directory owned by the caller, for servers whose
+ * Firefox outlives them. By default each server gets a temporary one.
  */
-export async function startMcpServer(serverArgs: string[] = []): Promise<McpTestServer> {
-  const home = mkdtempSync(join(tmpdir(), 'mcp-test-home-'));
+export async function startMcpServer(
+  serverArgs: string[] = [],
+  sharedHome?: string
+): Promise<McpTestServer> {
+  const home = sharedHome ?? mkdtempSync(join(tmpdir(), 'mcp-test-home-'));
   const firefoxPathArgs = process.env.FIREFOX_PATH
     ? ['--firefox-path', process.env.FIREFOX_PATH]
     : [];
@@ -108,7 +113,9 @@ export async function startMcpServer(serverArgs: string[] = []): Promise<McpTest
       try {
         await client.close();
       } finally {
-        removeDir(home);
+        if (!sharedHome) {
+          removeDir(home);
+        }
       }
     },
   };

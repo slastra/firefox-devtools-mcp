@@ -142,6 +142,20 @@ export const cliOptions = {
       '(default: 0)',
     default: Number(process.env.LAUNCH_IDLE_TIMEOUT ?? '0'),
   },
+  shared: {
+    type: 'boolean',
+    description:
+      'Share one Firefox between every server started with this flag on the same profile, ' +
+      'instead of one Firefox per server: each server works in its own window and sees only ' +
+      'its own tabs, and they all use the logins of the profile. Firefox runs in the ' +
+      'background and closes once the last server has left. Needs --profile-path or --auto-profile',
+    default: (process.env.SHARED ?? 'false') === 'true',
+  },
+  sharedLinger: {
+    type: 'number',
+    description: 'Seconds a --shared Firefox stays open after its last server left (default: 10)',
+    default: Number(process.env.SHARED_LINGER ?? '10'),
+  },
   env: {
     type: 'array',
     description:

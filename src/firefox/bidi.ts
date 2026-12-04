@@ -1,5 +1,4 @@
 import EventEmitter from 'node:events';
-import { WebDriver } from 'selenium-webdriver';
 import type {
   BrowsingContext,
   Commands,
@@ -125,12 +124,17 @@ export const DataType = {
   Response: 'response' as Network.DataType,
 } as const satisfies Record<keyof typeof Network.DataType, Network.DataType>;
 
+/** Where the facade finds its WebSocket: a Selenium WebDriver, or the broker of a shared Firefox. */
+export interface BiDiSocketSource {
+  getBidi(): Promise<{ socket: unknown }>;
+}
+
 export class BiDiFacade extends EventEmitter<FirefoxEventMap> {
   private listening = false;
   private nextCommandId = 1;
   private userContext: string | null = null;
 
-  constructor(private readonly driver: WebDriver) {
+  constructor(private readonly driver: BiDiSocketSource) {
     super();
   }
 

@@ -217,9 +217,15 @@ export const handleCloseFirefoxSession = defineToolHandler<typeof closeFirefoxSe
     }
 
     // Read options before calling resetFirefox().
-    const { connectExisting } = currentFirefox.getOptions();
+    const { connectExisting, shared } = currentFirefox.getOptions();
     await resetFirefox();
 
+    if (shared) {
+      return successResponse(
+        "Closed this session's Firefox window. The browser keeps running while other sessions " +
+          'share it, a new window opens if you use browser tools again.'
+      );
+    }
     return successResponse(
       connectExisting
         ? 'Disconnected from Firefox. The browser is still running.'

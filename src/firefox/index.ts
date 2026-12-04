@@ -6,6 +6,7 @@ import type { FirefoxLaunchOptions, ConsoleMessage, LogpointResult } from './typ
 import type { Capabilities } from 'selenium-webdriver';
 import type { Browser, BrowsingContext, Network } from 'webdriver-bidi-protocol';
 import { FirefoxCore } from './core.js';
+import { SharedFirefoxCore } from './shared/client.js';
 import { BiDiFacade, ReadinessState, type FirefoxExtension } from './bidi.js';
 import { listExtensions, type ListExtensionsFilters } from './webextension.js';
 import { log, logDebug } from '../utils/logger.js';
@@ -44,7 +45,7 @@ import { assertSupportedFirefoxVersion } from '../utils/version.js';
  * Delegates to modular components for clean separation of concerns
  */
 export class FirefoxClient {
-  private core: FirefoxCore;
+  private core: FirefoxCore | SharedFirefoxCore;
   private bidi: BiDiFacade | null = null;
   private consoleEvents: ConsoleEvents | null = null;
   private networkEvents: NetworkEvents | null = null;
@@ -57,7 +58,7 @@ export class FirefoxClient {
   private snapshot: SnapshotManager | null = null;
 
   constructor(options: FirefoxLaunchOptions) {
-    this.core = new FirefoxCore(options);
+    this.core = options.shared ? new SharedFirefoxCore(options) : new FirefoxCore(options);
   }
 
   getBidi(): BiDiFacade {

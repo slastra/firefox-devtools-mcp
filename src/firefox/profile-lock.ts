@@ -83,6 +83,9 @@ export function findProfileLockHolder(profilePath: string): ProfileLockHolder | 
   return { pid, chain: processChain(pid) };
 }
 
+/** Part of the profile lock error, for the callers that react to it. */
+export const PROFILE_IN_USE = 'Only one Firefox can use a profile at a time';
+
 export function formatProfileLockError(
   profilePath: string,
   holder: ProfileLockHolder,
@@ -94,7 +97,7 @@ export function formatProfileLockError(
   const owner = chain ? ` (${chain})` : '';
   return (
     `Firefox profile ${profilePath} is in use by Firefox pid ${holder.pid}${owner}. ` +
-    'Only one Firefox can use a profile at a time, so another MCP client is most likely ' +
+    `${PROFILE_IN_USE}, so another MCP client is most likely ` +
     'driving it. Close that browser or end the session that owns it, then retry.'
   );
 }

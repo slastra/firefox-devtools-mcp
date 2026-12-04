@@ -109,6 +109,16 @@ export const handleRestartFirefox = defineToolHandler<typeof restartFirefoxTool>
     );
   }
 
+  if (args.shared || currentFirefox?.getOptions().shared) {
+    return errorResponse(
+      new Error(
+        'restart_firefox cannot be used with --shared: other sessions are using this Firefox, ' +
+          'and it keeps the options it was started with. Use close_firefox_session to close ' +
+          "this session's window."
+      )
+    );
+  }
+
   const isConnected = currentFirefox ? await currentFirefox.ensureConnected() : false;
 
   if (currentFirefox && isConnected) {

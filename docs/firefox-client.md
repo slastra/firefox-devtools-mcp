@@ -17,6 +17,27 @@ Selenium is only used to create the WebDriver session, read its capabilities, op
 
 Send BiDi commands with `BiDiFacade.sendCommand()`, and subscribe to events with `BiDiFacade.subscribe()`. Constants such as `Key` from `selenium-webdriver` are fine, as they send nothing. Removing Selenium entirely is tracked in [Bug 2081635](https://bugzilla.mozilla.org/show_bug.cgi?id=2081635).
 
+## Sharing one Firefox
+
+Firefox accepts one WebDriver session at a time and runs one instance per profile, so two MCP servers cannot both launch Firefox on the same profile, and cannot both connect to one Firefox. With `--shared`, they use one Firefox through a broker (`src/firefox/shared/`):
+
+- The first server starts the broker as a detached process (the server's own entry point with `FIREFOX_MCP_BROKER` set). The broker launches Firefox with that server's options, holds the WebDriver session, and listens on a Unix socket named after the profile, in `$XDG_RUNTIME_DIR/firefox-mcp/` or `~/.firefox-mcp/`. Its log is `~/.firefox-mcp/logs/broker-<id>.log`.
+- Every server connects to that socket with a WebSocket and speaks WebDriver BiDi over it, so `BiDiFacade` and everything above it work unchanged. `SharedFirefoxCore` takes the place of `FirefoxCore`.
+- The broker relays commands and events, and scopes each server to the windows it owns:
+  - A server's first tab opens in a new window. Later tabs open in its own window, where Firefox alone would use whichever window is focused. Tabs and windows a page opens stay with the server of that page. The windows Firefox started with go to the first server.
+  - `browsingContext.getTree` and `browser.getClientWindows` list only the server's own windows. A command naming a context of another server fails with `no such frame`.
+  - An event goes to the server owning the window it happened in, if that server subscribed to it. Subscriptions are per server; Firefox is subscribed to their union.
+  - Firefox sends focus and blur events only in its focused window. Before `input.performActions`, the broker focuses the window that receives the input when it is not the last one it focused.
+- When a server leaves (its process ends, `close_firefox_session`, or `--launch-idle-timeout`), the broker closes its windows and removes its data collectors, preload scripts and intercepts. When the last server leaves, Firefox stays for `--shared-linger` seconds and then closes. A server arriving in that time gets a new window and the leftover windows are closed.
+
+Limits:
+
+- Settings of the whole browser are shared: download behavior, a global cache behavior, installed extensions, and the launch options, which are those of the server that started Firefox. A server started with different ones is told so in its first tool response. `restart_firefox` is refused.
+- Two servers sending input at the same moment take the focused window from each other, so a page can see a blur it would not see alone, for example closing a menu that closes on blur.
+- An event that names no browsing context reaches no server, for example a console message of a service worker.
+- A window the user opens by hand belongs to no server. Tabs the user opens in a server's window belong to that server.
+- A server that does not use `--shared` still needs the profile for itself: it is refused while the shared Firefox runs, and the shared Firefox cannot start while it holds the profile.
+
 ## Module Structure
 
 **`src/firefox/index.ts`** (`FirefoxClient`) — public facade, delegates to modules below.

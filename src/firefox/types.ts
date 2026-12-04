@@ -104,4 +104,8 @@ export interface FirefoxLaunchOptions {
   androidWipeAppData?: boolean | undefined;
   /** Capture network request/response bodies via BiDi data collectors (default: true) */
   captureNetworkBodies?: boolean | undefined;
+  /** Share one Firefox with the other servers started on the same profile, each in its own window */
+  shared?: boolean | undefined;
+  /** Seconds a shared Firefox stays open after its last session left */
+  sharedLinger?: number | undefined;
 }
