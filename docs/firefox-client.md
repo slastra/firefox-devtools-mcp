@@ -36,6 +36,7 @@ Limits:
 - Two servers sending input at the same moment take the focused window from each other, so a page can see a blur it would not see alone, for example closing a menu that closes on blur.
 - An event that names no browsing context reaches no server, for example a console message of a service worker.
 - A window the user opens by hand belongs to no server. Tabs the user opens in a server's window belong to that server.
+- Each server's window opens like any new window, so the desktop decides whether it takes the keyboard focus. The windows all belong to one Firefox process with one app id, so a window manager rule applies to all of them, and only the title (that of the selected tab) tells one from another.
 - A server that does not use `--shared` still needs the profile for itself: it is refused while the shared Firefox runs, and the shared Firefox cannot start while it holds the profile.
 
 ## Module Structure
